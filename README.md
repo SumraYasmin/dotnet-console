@@ -1,6 +1,9 @@
 # dotnet console
 
-[![CI](https://github.com/OWNER/dotnet-console/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/dotnet-console/actions/workflows/ci.yml)
+[![CI](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml/badge.svg)](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml)
+
+> **Early preview.** It works on real apps (.NET 7 and 8), but it isn't on NuGet yet and things
+> will change. Bug reports with the full output are very welcome.
 
 A Rails-console-style prompt for .NET apps. Run it in your project and you get a C# prompt
 with your app already booted: your `DbContext` as `db`, every registered service, and your
@@ -25,6 +28,17 @@ SampleApp(dev)> Get<IGreeter>().Greet("Ada")
 ```
 
 ## Install
+
+Until the first NuGet release, install from source:
+
+```bash
+git clone https://github.com/SumraYasmin/dotnet-console.git
+cd dotnet-console
+dotnet pack src/DotnetConsole -c Release -o artifacts
+dotnet tool install -g dotnet-console --add-source artifacts --prerelease
+```
+
+Once it's on NuGet, it will be just:
 
 ```bash
 dotnet tool install -g dotnet-console
