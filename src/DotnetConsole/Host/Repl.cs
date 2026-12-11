@@ -101,6 +101,9 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             }
 
             await EvaluateAsync(code, addedSemicolon);
+
+            // Code committed or rolled back the sandbox transaction: stop before anything else is saved for real.
+            if (sandbox is { Broken: true }) return 1;
         }
     }
 
@@ -112,6 +115,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         var stopwatch = Stopwatch.StartNew();
         _running = new CancellationTokenSource();
         var failed = true;
+        Exception? error = null;
         sandbox?.BeforeLine();
 
         try
@@ -121,6 +125,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
             if (next.Exception is not null)
             {
+                error = next.Exception;
                 Ui.Error(Printer.Describe(next.Exception));
                 return;
             }
@@ -163,6 +168,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         }
         catch (Exception ex)
         {
+            error = ex;
             Ui.Error(Printer.Describe(ex));
         }
         finally
@@ -171,7 +177,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             _running = null;
 
             // In a sandbox, a line that failed undoes only its own database changes.
-            sandbox?.AfterLine(failed);
+            sandbox?.AfterLine(failed, error);
         }
     }
 

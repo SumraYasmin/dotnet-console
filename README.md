@@ -99,16 +99,23 @@ Sandbox: rolled back all database changes.
 ```
 
 - **A line that fails undoes only itself** (through a savepoint), so one SQL error doesn't break
-  the rest of the session.
+  the rest of the session. If that line had already saved entities, EF's change tracker is cleared
+  too, so it doesn't keep rows the database no longer has.
+- **If code commits or rolls back the sandbox transaction** (`db.Database.CommitTransaction()`,
+  say), the console stops at once and says so. A commit is real and can't be undone.
 - **If the console is killed**, the database discards the uncommitted transaction on its own.
 - **It only covers the database.** Emails, API calls, files and queue messages your code sends
   really happen.
 - **Code that opens its own connection isn't covered**, for example through `IDbContextFactory`
   or a new DI scope. Services from `Get<T>()` share the console's DbContext, so they are covered.
+- **Code that starts its own transaction fails** with "already in a transaction": EF Core can't
+  nest transactions. Run that code without `--sandbox`.
 - **Rows you change stay locked until you leave**, so don't keep a sandbox open for long against
-  a busy shared database.
-- **Not supported:** apps using `EnableRetryOnFailure` (EF Core doesn't allow a manual transaction
-  there) and the EF Core in-memory database. The console says so and doesn't start.
+  a busy shared database. On SQLite the lock covers the whole file: other processes can write until
+  the sandbox first writes (in WAL mode) or first reads or writes (in the default journal mode).
+- **Not supported:** apps whose database retries failed commands (`EnableRetryOnFailure`, common
+  with Azure SQL), because EF Core rejects every query inside a manual transaction, and the EF Core
+  in-memory database. The console says so and doesn't start.
 
 ## How it works
 
