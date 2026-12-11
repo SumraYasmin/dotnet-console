@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
+using DotnetConsole.Editing;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
@@ -32,6 +33,8 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private ScriptOptions _options = ScriptOptions.Default;
     private ScriptState<object>? _state;
     private CancellationTokenSource? _running;
+    private LineEditor? _editor;   // null when input is piped: then lines are read plainly
+    private string _pending = "";  // earlier lines of an unfinished submission, for completion
 
     public async Task<int> RunAsync()
     {
@@ -67,6 +70,13 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         PrintBanner(variables);
         Console.CancelKeyPress += OnCancelKeyPress;
+
+        if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
+        {
+            var history = History.Load(History.FileFor(appName, Directory.GetCurrentDirectory()));
+            _editor = new LineEditor(new SystemTerminal(), history,
+                (line, caret) => Completer.Complete(_state!.Script, _options, _pending, line, caret));
+        }
 
         var prompt = $"{appName}({ShortEnvironment(environment)})> ";
         var continuation = new string(' ', prompt.Length - 4) + "..> ";
@@ -163,15 +173,23 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     /// Reads one submission, continuing on following lines until the C# is complete.
     /// A statement that only lacks its closing <c>;</c> runs right away, the way a Ruby line would.
     /// </summary>
-    private static (string Code, bool AddedSemicolon)? ReadSubmission(string prompt, string continuation)
+    private (string Code, bool AddedSemicolon)? ReadSubmission(string prompt, string continuation)
     {
         var buffer = new StringBuilder();
 
         while (true)
         {
-            Ui.Write(buffer.Length == 0 ? prompt : continuation, ConsoleColor.Cyan);
-            var line = Console.ReadLine();
-            if (line is null) return buffer.Length == 0 ? null : Finish(buffer.ToString());
+            _pending = buffer.ToString();
+            var read = ReadLine(buffer.Length == 0 ? prompt : continuation);
+
+            if (read.Status == LineStatus.Cancelled)
+            {
+                buffer.Clear(); // Ctrl+C drops the whole unfinished submission
+                continue;
+            }
+
+            if (read.Status == LineStatus.EndOfInput) return buffer.Length == 0 ? null : Finish(buffer.ToString());
+            var line = read.Text;
 
             // A blank line ends an unfinished submission, so the user can always get out of it.
             if (buffer.Length > 0 && line.Trim().Length == 0) return Finish(buffer.ToString());
@@ -186,6 +204,20 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         static (string, bool) Finish(string text) =>
             WithSemicolon(text) is { } fixedText ? (fixedText, true) : (text, false);
+    }
+
+    private LineResult ReadLine(string prompt)
+    {
+        if (_editor is null)
+        {
+            Ui.Write(prompt, ConsoleColor.Cyan);
+            var line = Console.ReadLine();
+            return line is null ? new LineResult(LineStatus.EndOfInput, "") : new LineResult(LineStatus.Line, line);
+        }
+
+        var result = _editor.ReadLine(prompt, ConsoleColor.Cyan);
+        if (result.Status == LineStatus.Line) _editor.History.Add(result.Text);
+        return result;
     }
 
     /// <summary>The text with a <c>;</c> added, if that alone makes it complete, error-free C#.</summary>
@@ -334,6 +366,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
               Leave off the `;` to print a value. Tasks are awaited for you.
               An unfinished line continues on the next one; a blank line runs it anyway.
 
+              Tab                    Complete names: db.Pro<Tab>, Get<IEm<Tab>
+              Up / Down              Earlier lines; type a start first to search (db.<Up>)
+              Ctrl+A / Ctrl+E        Start / end of line;  Ctrl+Left / Right  by word
+              Ctrl+U / Ctrl+K        Delete to start / end;  Ctrl+W  previous word
+              Ctrl+C                 Drop the current line;  Ctrl+L  clear the screen
+
               reload!                Rebuild the app and start a fresh console
               exit                   Leave (or Ctrl+D)
             """);
@@ -341,7 +379,8 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
     private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
-        // Ctrl+C while something runs cancels it; at the prompt it exits, like most shells' REPLs.
+        // Ctrl+C while something runs cancels it. At the prompt the line editor reads Ctrl+C as a
+        // key and drops the line; with piped input it ends the console.
         if (_running is null) return;
         e.Cancel = true;
         _running.Cancel();

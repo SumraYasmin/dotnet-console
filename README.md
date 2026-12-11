@@ -70,6 +70,11 @@ At the prompt:
 | `query.ToQueryString()` | The SQL a LINQ query would run |
 | an expression with no `;` | Its value, printed |
 | `db.Users.CountAsync()` | Tasks are awaited for you |
+| `Tab` | Complete names: `db.Pro<Tab>`, `x => x.Na<Tab>`, `Get<IEm<Tab>` |
+| `Up` / `Down` | Earlier lines, saved per project; type a start first to search (`db.<Up>`) |
+| `Ctrl+A` / `Ctrl+E`, `Ctrl+Left` / `Ctrl+Right` | Start / end of line, word by word |
+| `Ctrl+U` / `Ctrl+K` / `Ctrl+W` | Delete to start / to end / the previous word |
+| `Ctrl+C` | Drop the current line (while a query runs: cancel it) |
 | `reload!` | Rebuild the app and start a fresh console |
 | `exit` or Ctrl+D | Leave |
 
@@ -125,7 +130,7 @@ PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
 
 ## Roadmap
 
-- Line editing: history, arrow keys, autocomplete, syntax highlighting (PrettyPrompt)
+- Syntax highlighting at the prompt
 - Tables for lists of entities (Spectre.Console)
 - `--sandbox`: roll back every change on exit, like `rails console --sandbox`
 - A startup script per project (like `.irbrc`)
