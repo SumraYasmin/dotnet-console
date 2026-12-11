@@ -9,7 +9,8 @@ public sealed class LocatorTests : IDisposable
 
     private string Project(string relativePath, string sdk = "Microsoft.NET.Sdk", string? outputType = null)
     {
-        var path = Path.Combine(_root, relativePath);
+        // GetFullPath turns `src/Api` into `src\Api` on Windows, as the tool's own results are.
+        var path = Path.GetFullPath(Path.Combine(_root, relativePath));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var output = outputType is null ? "" : $"<PropertyGroup><OutputType>{outputType}</OutputType></PropertyGroup>";
         File.WriteAllText(path, $"<Project Sdk=\"{sdk}\">{output}</Project>");
