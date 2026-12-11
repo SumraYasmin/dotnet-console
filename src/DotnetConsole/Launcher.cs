@@ -287,8 +287,8 @@ internal static class HostLocator
             return null;
         }
 
-        var major = SupportedMajors.FirstOrDefault(m => m <= appMajor);
-        if (major == 0)
+        var major = PickHostMajor(appMajor.Value);
+        if (major is null)
         {
             Ui.Error($"This app runs on .NET {appMajor}. dotnet console supports apps on .NET {SupportedMajors.Min()} and newer.");
             return null;
@@ -316,7 +316,11 @@ internal static class HostLocator
         return found;
     }
 
-    private static int? ReadRuntimeMajor(string runtimeConfigPath)
+    /// <summary>The newest host build that can run inside an app on .NET <paramref name="appMajor"/>.</summary>
+    internal static int? PickHostMajor(int appMajor) =>
+        SupportedMajors.Where(m => m <= appMajor).Select(m => (int?)m).FirstOrDefault();
+
+    internal static int? ReadRuntimeMajor(string runtimeConfigPath)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(runtimeConfigPath));
         if (!doc.RootElement.TryGetProperty("runtimeOptions", out var options)) return null;

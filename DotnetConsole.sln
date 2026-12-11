@@ -11,6 +11,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{F1D4CFD8-3EC
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DotnetConsole", "src\DotnetConsole\DotnetConsole.csproj", "{01C5655F-EB71-4EE8-886D-C92A68350C92}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{393D22C8-7D26-4CB5-A3DB-054C49B9A603}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DotnetConsole.Tests", "tests\DotnetConsole.Tests\DotnetConsole.Tests.csproj", "{5F90B622-6BBF-43C1-842B-8E8ECCBB4244}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,9 +32,14 @@ Global
 		{01C5655F-EB71-4EE8-886D-C92A68350C92}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{01C5655F-EB71-4EE8-886D-C92A68350C92}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{01C5655F-EB71-4EE8-886D-C92A68350C92}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5F90B622-6BBF-43C1-842B-8E8ECCBB4244}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5F90B622-6BBF-43C1-842B-8E8ECCBB4244}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5F90B622-6BBF-43C1-842B-8E8ECCBB4244}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5F90B622-6BBF-43C1-842B-8E8ECCBB4244}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{4334D836-8E31-4E59-B018-3FD6A9CC3106} = {D33583A8-4601-4734-A3E2-DC4967CB4659}
 		{01C5655F-EB71-4EE8-886D-C92A68350C92} = {F1D4CFD8-3ECE-4943-B92C-A7EDE23E17B5}
+		{5F90B622-6BBF-43C1-842B-8E8ECCBB4244} = {393D22C8-7D26-4CB5-A3DB-054C49B9A603}
 	EndGlobalSection
 EndGlobal

@@ -1,5 +1,7 @@
 # dotnet console
 
+[![CI](https://github.com/OWNER/dotnet-console/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/dotnet-console/actions/workflows/ci.yml)
+
 A Rails-console-style prompt for .NET apps. Run it in your project and you get a C# prompt
 with your app already booted: your `DbContext` as `db`, every registered service, and your
 appsettings for the environment you picked. You don't configure anything.
@@ -84,6 +86,17 @@ does not run in the console.
 
 ```bash
 dotnet build
+dotnet test
+```
+
+`dotnet test` runs unit tests and end-to-end tests. The end-to-end tests boot real apps with the
+tool and type lines into it: `samples/SampleApp` (.NET 8, EF Core), `tests/Fixtures/Net7App`
+(.NET 7, ships its own Roslyn) and `tests/Fixtures/WorkerApp` (Generic Host, no EF Core). They
+need the .NET 7 and 8 runtimes installed.
+
+Run the tool from source against the sample:
+
+```bash
 cd samples/SampleApp
 dotnet ../../src/DotnetConsole/bin/Debug/net8.0/dotnet-console.dll
 ```

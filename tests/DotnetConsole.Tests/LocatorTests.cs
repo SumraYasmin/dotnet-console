@@ -1,0 +1,103 @@
+namespace DotnetConsole.Tests;
+
+/// <summary>Finding the project to boot, and the host build that matches its runtime.</summary>
+public sealed class LocatorTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("dotnet-console-tests-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private string Project(string relativePath, string sdk = "Microsoft.NET.Sdk", string? outputType = null)
+    {
+        var path = Path.Combine(_root, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var output = outputType is null ? "" : $"<PropertyGroup><OutputType>{outputType}</OutputType></PropertyGroup>";
+        File.WriteAllText(path, $"<Project Sdk=\"{sdk}\">{output}</Project>");
+        return path;
+    }
+
+    private void Solution(string name, params string[] projects)
+    {
+        var lines = projects.Select((p, i) =>
+            $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"P{i}\", \"{p.Replace('/', '\\')}\", \"{{{Guid.NewGuid()}}}\"\nEndProject");
+        File.WriteAllText(Path.Combine(_root, name), "Microsoft Visual Studio Solution File, Format Version 12.00\n" + string.Join("\n", lines));
+    }
+
+    [Fact]
+    public void Uses_the_project_in_the_current_folder()
+    {
+        var api = Project("Api/Api.csproj", "Microsoft.NET.Sdk.Web");
+
+        Assert.Equal(api, ProjectLocator.Find(null, Path.Combine(_root, "Api")));
+    }
+
+    [Fact]
+    public void Walks_up_from_a_subfolder()
+    {
+        var api = Project("Api/Api.csproj", "Microsoft.NET.Sdk.Web");
+        Directory.CreateDirectory(Path.Combine(_root, "Api/Models/Deep"));
+
+        Assert.Equal(api, ProjectLocator.Find(null, Path.Combine(_root, "Api/Models/Deep")));
+    }
+
+    [Fact]
+    public void Picks_the_web_project_from_a_solution()
+    {
+        Project("src/Domain/Domain.csproj");
+        var api = Project("src/Api/Api.csproj", "Microsoft.NET.Sdk.Web");
+        Project("tests/Api.Tests/Api.Tests.csproj");
+        Solution("App.sln", "src/Domain/Domain.csproj", "src/Api/Api.csproj", "tests/Api.Tests/Api.Tests.csproj");
+
+        Assert.Equal(api, ProjectLocator.Find(null, _root));
+    }
+
+    [Fact]
+    public void Falls_back_to_the_only_executable()
+    {
+        Project("src/Lib/Lib.csproj");
+        var worker = Project("src/Worker/Worker.csproj", outputType: "Exe");
+        Solution("App.sln", "src/Lib/Lib.csproj", "src/Worker/Worker.csproj");
+
+        Assert.Equal(worker, ProjectLocator.Find(null, _root));
+    }
+
+    [Fact]
+    public void Asks_when_there_are_several_web_projects()
+    {
+        Project("src/Api/Api.csproj", "Microsoft.NET.Sdk.Web");
+        Project("src/Admin/Admin.csproj", "Microsoft.NET.Sdk.Web");
+        Solution("App.sln", "src/Api/Api.csproj", "src/Admin/Admin.csproj");
+
+        var ex = Assert.Throws<UsageException>(() => ProjectLocator.Find(null, _root));
+        Assert.Contains("--project", ex.Message);
+    }
+
+    [Fact]
+    public void Explains_when_there_is_no_project()
+    {
+        var ex = Assert.Throws<UsageException>(() => ProjectLocator.Find(null, _root));
+        Assert.Contains("No .csproj or .sln found", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("""{ "runtimeOptions": { "tfm": "net7.0", "framework": { "name": "Microsoft.AspNetCore.App", "version": "7.0.0" } } }""", 7)]
+    [InlineData("""{ "runtimeOptions": { "tfm": "net10.0" } }""", 10)]
+    [InlineData("""{ "runtimeOptions": { "frameworks": [ { "name": "Microsoft.NETCore.App", "version": "8.0.0" } ] } }""", 8)]
+    public void Reads_the_app_runtime_version(string json, int expected)
+    {
+        var path = Path.Combine(_root, "app.runtimeconfig.json");
+        File.WriteAllText(path, json);
+
+        Assert.Equal(expected, HostLocator.ReadRuntimeMajor(path));
+    }
+
+    [Theory]
+    [InlineData(6, null)]
+    [InlineData(7, 7)]
+    [InlineData(8, 8)]
+    [InlineData(10, 8)]
+    public void Picks_the_newest_host_the_app_can_run(int appMajor, int? expected)
+    {
+        Assert.Equal(expected, HostLocator.PickHostMajor(appMajor));
+    }
+}

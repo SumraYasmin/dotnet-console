@@ -189,20 +189,25 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     }
 
     /// <summary>The text with a <c>;</c> added, if that alone makes it complete, error-free C#.</summary>
-    private static string? WithSemicolon(string text)
+    internal static string? WithSemicolon(string text)
     {
         var candidate = text.TrimEnd() + ";";
         var tree = CSharpSyntaxTree.ParseText(candidate, ScriptParseOptions);
-        return SyntaxFactory.IsCompleteSubmission(tree) && !tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)
-            ? candidate
-            : null;
+        if (!SyntaxFactory.IsCompleteSubmission(tree) || tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            return null;
+        }
+
+        // `if (x)` / `for (...)` / `while (x)` + `;` is valid C# with an empty body: the user
+        // is about to type the body on the next line, so don't run it.
+        return tree.GetRoot().GetLastToken().Parent is EmptyStatementSyntax ? null : candidate;
     }
 
-    private static bool IsComplete(string text) =>
+    internal static bool IsComplete(string text) =>
         SyntaxFactory.IsCompleteSubmission(CSharpSyntaxTree.ParseText(text, ScriptParseOptions));
 
     /// <summary>The variable a submission ends by declaring (<c>var p = ...</c>), if any.</summary>
-    private static string? DeclaredVariable(string code)
+    internal static string? DeclaredVariable(string code)
     {
         var root = CSharpSyntaxTree.ParseText(code, ScriptParseOptions).GetCompilationUnitRoot();
         var declaration = root.Members.LastOrDefault() switch
@@ -215,7 +220,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     }
 
     /// <summary>True when the last thing typed is an expression with no trailing semicolon: print its value.</summary>
-    private static bool EndsWithExpression(string code)
+    internal static bool EndsWithExpression(string code)
     {
         var root = CSharpSyntaxTree.ParseText(code, ScriptParseOptions).GetCompilationUnitRoot();
         return root.Members.LastOrDefault() is GlobalStatementSyntax { Statement: ExpressionStatementSyntax statement }
