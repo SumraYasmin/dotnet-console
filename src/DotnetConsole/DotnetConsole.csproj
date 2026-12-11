@@ -19,7 +19,7 @@
     <PackageId>dotnet-console</PackageId>
     <AssemblyName>dotnet-console</AssemblyName>
     <RootNamespace>DotnetConsole</RootNamespace>
-    <Version>0.1.5</Version>
+    <Version>0.1.7</Version>
     <Description>A Rails-console-style REPL for .NET apps: boots your app and gives you a C# prompt with your DbContext and services ready to use.</Description>
     <PackageTags>repl;console;efcore;rails;cli</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
