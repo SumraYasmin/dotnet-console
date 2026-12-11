@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Scripting;
 namespace DotnetConsole.Host;
 
 /// <summary>The read-eval-print loop: compiles each submission with Roslyn and keeps variables between them.</summary>
-internal sealed class Repl(AppSession session, string appName, string environment)
+internal sealed class Repl(AppSession session, string appName, string environment, Sandbox? sandbox = null)
 {
     private static readonly CSharpParseOptions ScriptParseOptions =
         CSharpParseOptions.Default.WithKind(SourceCodeKind.Script).WithLanguageVersion(LanguageVersion.Latest);
@@ -78,7 +78,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
                 (line, caret) => Completer.Complete(_state!.Script, _options, _pending, line, caret));
         }
 
-        var prompt = $"{appName}({ShortEnvironment(environment)})> ";
+        var prompt = $"{appName}({ShortEnvironment(environment)}{(sandbox is null ? "" : ", sandbox")})> ";
         var continuation = new string(' ', prompt.Length - 4) + "..> ";
 
         while (true)
@@ -111,6 +111,8 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         var showVariable = addedSemicolon ? DeclaredVariable(code) : null;
         var stopwatch = Stopwatch.StartNew();
         _running = new CancellationTokenSource();
+        var failed = true;
+        sandbox?.BeforeLine();
 
         try
         {
@@ -146,6 +148,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             }
 
             Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
+            failed = false;
         }
         catch (CompilationErrorException ex)
         {
@@ -166,6 +169,9 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         {
             _running.Dispose();
             _running = null;
+
+            // In a sandbox, a line that failed undoes only its own database changes.
+            sandbox?.AfterLine(failed);
         }
     }
 
@@ -353,6 +359,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         }
 
         if (environment == "Production") Ui.Line("  You are connected to PRODUCTION. Be careful.", ConsoleColor.Red);
+
+        if (sandbox is not null)
+        {
+            Ui.Line($"  Sandbox: changes through {string.Join(", ", sandbox.ContextNames)} are rolled back when you leave.", ConsoleColor.Yellow);
+            Ui.Info("  Emails, API calls, files and queue messages your code sends still really happen.");
+        }
     }
 
     private static void PrintHelp()

@@ -97,6 +97,58 @@ public class EndToEndTests
     }
 
     [Fact]
+    public void Sandbox_rolls_back_everything_on_exit()
+    {
+        var database = Path.Combine(Path.GetTempPath(), $"dotnet-console-sandbox-{Guid.NewGuid():N}.db");
+        try
+        {
+            var setup = ConsoleRunner.RunOnDatabase(database, Net8App, ["db.Database.EnsureCreated()", "exit"]);
+            Assert.True(setup.ExitCode == 0, setup.ToString());
+
+            var sandboxed = ConsoleRunner.RunOnDatabase(database, Net8App,
+            [
+                "db.Users.Add(new User { Email = \"temp@example.com\", Name = \"Temp\" }); db.SaveChanges()",
+                "db.Users.Count()",                                                           // 3: sees its own change
+                "db.Users.Add(new User { Id = 1, Email = \"dup\", Name = \"Dup\" }); db.SaveChanges()", // fails
+                "db.ChangeTracker.Clear()",
+                "db.Users.Count()",                                                           // still 3: only the failed line was undone
+                "db.Posts.ExecuteDelete()",
+                "exit",
+            ], "--sandbox");
+
+            Assert.True(sandboxed.ExitCode == 0, sandboxed.ToString());
+            Assert.Contains("(dev, sandbox)>", sandboxed.Output);
+            Assert.Contains("Sandbox: changes through AppDbContext are rolled back", sandboxed.Output);
+            Assert.Equal(2, sandboxed.Output.Split("=> 3").Length - 1);
+            Assert.Contains("UNIQUE constraint failed", sandboxed.Output);
+            Assert.Contains("Sandbox: rolled back all database changes.", sandboxed.Output);
+
+            var after = ConsoleRunner.RunOnDatabase(database, Net8App,
+                ["db.Users.Count() * 100 + db.Posts.Count()", "exit"], "--no-build");
+
+            Assert.True(after.ExitCode == 0, after.ToString());
+            Assert.Contains("=> 202", after.Output); // 2 users, 2 posts: as before the sandbox
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(database)!, Path.GetFileName(database) + "*"))
+            {
+                try { File.Delete(file); } catch { /* best effort */ }
+            }
+        }
+    }
+
+    [Fact]
+    public void Sandbox_refuses_to_start_without_a_db_context()
+    {
+        var result = ConsoleRunner.Run(WorkerApp, ["exit"], "--sandbox");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("--sandbox needs a DbContext", result.Output);
+        Assert.DoesNotContain("(dev, sandbox)>", result.Output);
+    }
+
+    [Fact]
     public void Outside_a_project_it_explains_what_to_do()
     {
         var empty = Directory.CreateTempSubdirectory("dotnet-console-empty-").FullName;

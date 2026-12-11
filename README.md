@@ -54,6 +54,7 @@ dotnet console                 # Development
 dotnet console production      # or: -e Production
 dotnet console -p src/Api      # pick the project when it can't guess
 dotnet console --no-build      # skip the build
+dotnet console --sandbox       # roll back every database change on exit
 ```
 
 It finds the project the way you would: a `.csproj` in the current folder (or a parent folder).
@@ -81,6 +82,33 @@ At the prompt:
 All your project's namespaces, plus `System.Linq` and `Microsoft.EntityFrameworkCore`, are
 imported, so `User` works instead of `MyApp.Models.User`. The SQL EF runs shows up the same
 way it does when your app runs, through your app's own logging settings.
+
+## Sandbox
+
+`dotnet console --sandbox` works like `rails console --sandbox`. Every registered DbContext runs
+in one database transaction, and that transaction is rolled back when you leave. Change anything,
+look at the result, walk away:
+
+```
+SampleApp(dev, sandbox)> db.Users.Add(new User { Name = "Test" }); db.SaveChanges()
+=> 1
+SampleApp(dev, sandbox)> db.Posts.ExecuteDelete()
+=> 2
+SampleApp(dev, sandbox)> exit
+Sandbox: rolled back all database changes.
+```
+
+- **A line that fails undoes only itself** (through a savepoint), so one SQL error doesn't break
+  the rest of the session.
+- **If the console is killed**, the database discards the uncommitted transaction on its own.
+- **It only covers the database.** Emails, API calls, files and queue messages your code sends
+  really happen.
+- **Code that opens its own connection isn't covered**, for example through `IDbContextFactory`
+  or a new DI scope. Services from `Get<T>()` share the console's DbContext, so they are covered.
+- **Rows you change stay locked until you leave**, so don't keep a sandbox open for long against
+  a busy shared database.
+- **Not supported:** apps using `EnableRetryOnFailure` (EF Core doesn't allow a manual transaction
+  there) and the EF Core in-memory database. The console says so and doesn't start.
 
 ## How it works
 
@@ -132,7 +160,6 @@ PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
 
 - Syntax highlighting at the prompt
 - Tables for lists of entities (Spectre.Console)
-- `--sandbox`: roll back every change on exit, like `rails console --sandbox`
 - A startup script per project (like `.irbrc`)
 - Production safety: confirm before `SaveChanges` when `-e Production`
 
