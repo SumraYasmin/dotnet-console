@@ -1,0 +1,109 @@
+# dotnet console
+
+A Rails-console-style prompt for .NET apps. Run it in your project and you get a C# prompt
+with your app already booted: your `DbContext` as `db`, every registered service, and your
+appsettings for the environment you picked. You don't configure anything.
+
+```
+$ dotnet console
+Building SampleApp...
+Loading SampleApp (Development)...
+dotnet console for SampleApp (Development). Type `help` for help, `exit` to leave.
+  db               SampleApp.Data.AppDbContext
+
+SampleApp(dev)> db.Users.Where(u => u.Name.StartsWith("L")).ToList()
+=> [User { Id = 2, Email = "linus@example.com", Name = "Linus", Posts = [0 items] }]
+
+SampleApp(dev)> var grace = new User { Email = "grace@example.com", Name = "Grace" };
+SampleApp(dev)> db.Users.Add(grace); db.SaveChanges()
+=> 1
+
+SampleApp(dev)> Get<IGreeter>().Greet("Ada")
+=> "Hi, Ada!"
+```
+
+## Install
+
+```bash
+dotnet tool install -g dotnet-console
+```
+
+Requires the .NET 8 SDK or newer. Your app must target .NET 7 or newer and use the Generic Host
+(`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or `Host.CreateDefaultBuilder`).
+
+## Usage
+
+```bash
+dotnet console                 # Development
+dotnet console production      # or: -e Production
+dotnet console -p src/Api      # pick the project when it can't guess
+dotnet console --no-build      # skip the build
+```
+
+It finds the project the way you would: a `.csproj` in the current folder (or a parent folder).
+If there's a solution, it picks the web project. It only asks when there's more than one
+candidate.
+
+At the prompt:
+
+| You type | You get |
+|---|---|
+| `db` | Your DbContext, when the app registers exactly one (each context is also available by name, e.g. `appDbContext`) |
+| `Get<T>()` | Any registered service |
+| `Services` | The app's `IServiceProvider` |
+| `query.ToQueryString()` | The SQL a LINQ query would run |
+| an expression with no `;` | Its value, printed |
+| `db.Users.CountAsync()` | Tasks are awaited for you |
+| `reload!` | Rebuild the app and start a fresh console |
+| `exit` or Ctrl+D | Leave |
+
+All your project's namespaces, plus `System.Linq` and `Microsoft.EntityFrameworkCore`, are
+imported, so `User` works instead of `MyApp.Models.User`. The SQL EF runs shows up the same
+way it does when your app runs, through your app's own logging settings.
+
+## How it works
+
+1. **Find and build** the project, then ask MSBuild where the output DLL is.
+2. **Start a child process inside your app's runtime** (`dotnet exec --depsfile app.deps.json
+   --runtimeconfig app.runtimeconfig.json`). This is what `dotnet ef` does, so your app's
+   package versions win any conflict.
+3. **Boot your `Program.cs` up to `builder.Build()`**, then stop it. .NET's hosting builders
+   announce `HostBuilt` on a `DiagnosticListener`. The console grabs the host there and stops
+   `Main`, so no web server or background services start. `dotnet ef` and
+   `WebApplicationFactory` use the same mechanism.
+4. **Open one DI scope for the session** and find registered `DbContext` types in your code.
+5. **Compile each line with Roslyn scripting**, keeping variables between lines.
+   The tool and its Roslyn load in their own `AssemblyLoadContext`, so they never clash with a
+   Roslyn your app already ships (for example through `Microsoft.EntityFrameworkCore.Design`).
+   Everything else is shared, so the prompt sees your app's real types and objects.
+
+Code that runs **after** `builder.Build()` in `Program.cs` (migrations, seeding, `app.Map...`)
+does not run in the console.
+
+## Developing
+
+```bash
+dotnet build
+cd samples/SampleApp
+dotnet ../../src/DotnetConsole/bin/Debug/net8.0/dotnet-console.dll
+```
+
+Try the packed tool locally without installing it globally:
+
+```bash
+dotnet pack src/DotnetConsole -c Release -o artifacts
+dotnet tool install dotnet-console --tool-path .tools --add-source artifacts
+PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
+```
+
+## Roadmap
+
+- Line editing: history, arrow keys, autocomplete, syntax highlighting (PrettyPrompt)
+- Tables for lists of entities (Spectre.Console)
+- `--sandbox`: roll back every change on exit, like `rails console --sandbox`
+- A startup script per project (like `.irbrc`)
+- Production safety: confirm before `SaveChanges` when `-e Production`
+
+## License
+
+MIT

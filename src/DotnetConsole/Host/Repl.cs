@@ -1,0 +1,359 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Scripting;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Scripting;
+
+namespace DotnetConsole.Host;
+
+/// <summary>The read-eval-print loop: compiles each submission with Roslyn and keeps variables between them.</summary>
+internal sealed class Repl(AppSession session, string appName, string environment)
+{
+    private static readonly CSharpParseOptions ScriptParseOptions =
+        CSharpParseOptions.Default.WithKind(SourceCodeKind.Script).WithLanguageVersion(LanguageVersion.Latest);
+
+    private static readonly (string Namespace, string Assembly)[] WellKnownNamespaces =
+    [
+        ("System.IO", "System.Runtime"),
+        ("System.Net.Http", "System.Net.Http"),
+        ("System.Net.Http.Json", "System.Net.Http.Json"),
+        ("Microsoft.Extensions.Configuration", "Microsoft.Extensions.Configuration.Abstractions"),
+        ("Microsoft.Extensions.Logging", "Microsoft.Extensions.Logging.Abstractions"),
+        ("Microsoft.Extensions.Hosting", "Microsoft.Extensions.Hosting.Abstractions"),
+        ("Microsoft.Extensions.Options", "Microsoft.Extensions.Options"),
+        ("Microsoft.AspNetCore.Identity", "Microsoft.Extensions.Identity.Core"),
+    ];
+
+    private const string ServicesKey = "DotnetConsole.Services";
+
+    private ScriptOptions _options = ScriptOptions.Default;
+    private ScriptState<object>? _state;
+    private CancellationTokenSource? _running;
+
+    public async Task<int> RunAsync()
+    {
+        _options = BuildScriptOptions();
+
+        // The prompt's helpers are defined in C# by the first submission rather than by a globals
+        // class: script code must never reference this tool's own assembly, because the tool runs
+        // in its own load context and its types would not match the ones a script sees.
+        AppContext.SetData(ServicesKey, session.Services);
+
+        var variables = DbContextVariables();
+        try
+        {
+            var init = new StringBuilder($$"""
+                var Services = (global::System.IServiceProvider)global::System.AppContext.GetData("{{ServicesKey}}")!;
+                T Get<T>() where T : notnull => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<T>(Services);
+                object Get(global::System.Type type) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService(Services, type);
+
+                """);
+            foreach (var (name, type) in variables)
+            {
+                init.AppendLine($"var {name} = ({TypeName(type)})Services.GetService(typeof({TypeName(type)}))!;");
+            }
+
+            _state = await CSharpScript.RunAsync<object>(init.ToString(), _options);
+        }
+        catch (CompilationErrorException ex)
+        {
+            Ui.Error("Could not set up the console:");
+            foreach (var d in ex.Diagnostics) Ui.Error("  " + d);
+            return 1;
+        }
+
+        PrintBanner(variables);
+        Console.CancelKeyPress += OnCancelKeyPress;
+
+        var prompt = $"{appName}({ShortEnvironment(environment)})> ";
+        var continuation = new string(' ', prompt.Length - 4) + "..> ";
+
+        while (true)
+        {
+            var submission = ReadSubmission(prompt, continuation);
+            if (submission is null) return 0; // Ctrl+D
+            var (code, addedSemicolon) = submission.Value;
+
+            switch (code.Trim())
+            {
+                case "":
+                    continue;
+                case "exit" or "quit" or "exit;" or "quit;":
+                    return 0;
+                case "reload" or "reload!":
+                    return HostEntry.ReloadExitCode;
+                case "help" or "?":
+                    PrintHelp();
+                    continue;
+            }
+
+            await EvaluateAsync(code, addedSemicolon);
+        }
+    }
+
+    private async Task EvaluateAsync(string code, bool addedSemicolon)
+    {
+        var showResult = EndsWithExpression(code);
+        // `var p = db.Projects.First()` typed without `;`: show p afterwards, like irb does.
+        var showVariable = addedSemicolon ? DeclaredVariable(code) : null;
+        var stopwatch = Stopwatch.StartNew();
+        _running = new CancellationTokenSource();
+
+        try
+        {
+            var next = await _state!.ContinueWithAsync<object>(code, _options, catchException: _ => true, _running.Token);
+            var value = next.ReturnValue;
+
+            if (next.Exception is not null)
+            {
+                Ui.Error(Printer.Describe(next.Exception));
+                return;
+            }
+
+            _state = next; // only keep state from submissions that worked
+
+            if (value is Task task)
+            {
+                // `db.Users.CountAsync()` without `await`: await it for the user, like they meant to.
+                await task.WaitAsync(_running.Token);
+                value = Printer.TaskResult(task);
+                showResult = showResult && value is not Printer.NoResult;
+            }
+
+            if (showVariable is not null && next.GetVariable(showVariable) is { } variable)
+            {
+                showResult = true;
+                value = variable.Value;
+            }
+
+            if (showResult)
+            {
+                Ui.Write("=> ", ConsoleColor.DarkGray);
+                Ui.Line(Printer.Format(value));
+            }
+
+            Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
+        }
+        catch (CompilationErrorException ex)
+        {
+            foreach (var diagnostic in ex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
+            {
+                Ui.Error(FormatDiagnostic(diagnostic));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Ui.Error("Cancelled.");
+        }
+        catch (Exception ex)
+        {
+            Ui.Error(Printer.Describe(ex));
+        }
+        finally
+        {
+            _running.Dispose();
+            _running = null;
+        }
+    }
+
+    /// <summary>
+    /// Reads one submission, continuing on following lines until the C# is complete.
+    /// A statement that only lacks its closing <c>;</c> runs right away, the way a Ruby line would.
+    /// </summary>
+    private static (string Code, bool AddedSemicolon)? ReadSubmission(string prompt, string continuation)
+    {
+        var buffer = new StringBuilder();
+
+        while (true)
+        {
+            Ui.Write(buffer.Length == 0 ? prompt : continuation, ConsoleColor.Cyan);
+            var line = Console.ReadLine();
+            if (line is null) return buffer.Length == 0 ? null : Finish(buffer.ToString());
+
+            // A blank line ends an unfinished submission, so the user can always get out of it.
+            if (buffer.Length > 0 && line.Trim().Length == 0) return Finish(buffer.ToString());
+
+            buffer.AppendLine(line);
+            var text = buffer.ToString();
+            if (IsComplete(text)) return (text, false);
+
+            var withSemicolon = WithSemicolon(text);
+            if (withSemicolon is not null) return (withSemicolon, true);
+        }
+
+        static (string, bool) Finish(string text) =>
+            WithSemicolon(text) is { } fixedText ? (fixedText, true) : (text, false);
+    }
+
+    /// <summary>The text with a <c>;</c> added, if that alone makes it complete, error-free C#.</summary>
+    private static string? WithSemicolon(string text)
+    {
+        var candidate = text.TrimEnd() + ";";
+        var tree = CSharpSyntaxTree.ParseText(candidate, ScriptParseOptions);
+        return SyntaxFactory.IsCompleteSubmission(tree) && !tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)
+            ? candidate
+            : null;
+    }
+
+    private static bool IsComplete(string text) =>
+        SyntaxFactory.IsCompleteSubmission(CSharpSyntaxTree.ParseText(text, ScriptParseOptions));
+
+    /// <summary>The variable a submission ends by declaring (<c>var p = ...</c>), if any.</summary>
+    private static string? DeclaredVariable(string code)
+    {
+        var root = CSharpSyntaxTree.ParseText(code, ScriptParseOptions).GetCompilationUnitRoot();
+        var declaration = root.Members.LastOrDefault() switch
+        {
+            GlobalStatementSyntax { Statement: LocalDeclarationStatementSyntax local } => local.Declaration,
+            FieldDeclarationSyntax field => field.Declaration,
+            _ => null,
+        };
+        return declaration?.Variables.LastOrDefault()?.Identifier.Text;
+    }
+
+    /// <summary>True when the last thing typed is an expression with no trailing semicolon: print its value.</summary>
+    private static bool EndsWithExpression(string code)
+    {
+        var root = CSharpSyntaxTree.ParseText(code, ScriptParseOptions).GetCompilationUnitRoot();
+        return root.Members.LastOrDefault() is GlobalStatementSyntax { Statement: ExpressionStatementSyntax statement }
+               && statement.SemicolonToken.IsMissing;
+    }
+
+    private ScriptOptions BuildScriptOptions()
+    {
+        // Everything the app can load (its deps.json + the shared frameworks) is referenceable at the prompt.
+        var paths = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            // Never let scripts bind to the tool itself (see the comment in RunAsync).
+            .Where(p => !Path.GetFileName(p).Equals("dotnet-console.dll", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        var references = new List<MetadataReference>();
+        foreach (var path in paths)
+        {
+            try
+            {
+                references.Add(MetadataReference.CreateFromFile(path));
+            }
+            catch
+            {
+                // Not a managed assembly; skip.
+            }
+        }
+
+        return ScriptOptions.Default
+            .WithReferences(references)
+            .WithImports(Imports())
+            .WithLanguageVersion(LanguageVersion.Latest)
+            .WithOptimizationLevel(OptimizationLevel.Debug)
+            .WithAllowUnsafe(true);
+    }
+
+    /// <summary>Common namespaces plus every namespace in the app's own code, so models are usable by short name.</summary>
+    private IEnumerable<string> Imports()
+    {
+        var imports = new List<string>
+        {
+            "System", "System.Collections.Generic", "System.Linq", "System.Text", "System.Threading.Tasks",
+            "Microsoft.Extensions.DependencyInjection",
+        };
+
+        if (session.DbContexts.Count > 0) imports.Add("Microsoft.EntityFrameworkCore");
+
+        // The namespaces .NET's implicit usings give an app, when the app can load them
+        // (importing a namespace that doesn't exist would break every line).
+        var available = new HashSet<string>(
+            ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(Path.GetFileNameWithoutExtension)!,
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (ns, assembly) in WellKnownNamespaces)
+        {
+            if (available.Contains(assembly)) imports.Add(ns);
+        }
+
+        imports.AddRange(session.UserAssemblies
+            .SelectMany(AppSession.SafeGetTypes)
+            .Where(t => t.IsPublic && !string.IsNullOrEmpty(t.Namespace))
+            .Select(t => t.Namespace!)
+            .Distinct()
+            .Order());
+
+        return imports.Distinct();
+    }
+
+    private List<(string Name, Type Type)> DbContextVariables()
+    {
+        var contexts = session.DbContexts.Where(t => !t.IsGenericType && (t.IsPublic || t.IsNestedPublic)).ToList();
+        var variables = new List<(string, Type)>();
+
+        if (contexts.Count == 1) variables.Add(("db", contexts[0]));
+
+        foreach (var type in contexts)
+        {
+            var name = char.ToLowerInvariant(type.Name[0]) + type.Name[1..];
+            if (name != "db" && SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None) variables.Add((name, type));
+        }
+
+        return variables;
+    }
+
+    private void PrintBanner(List<(string Name, Type Type)> variables)
+    {
+        Ui.Line($"dotnet console for {appName} ({environment}). Type `help` for help, `exit` to leave.", ConsoleColor.Green);
+
+        if (variables.Count > 0)
+        {
+            foreach (var (name, type) in variables) Ui.Info($"  {name,-16} {type.FullName}");
+        }
+        else
+        {
+            Ui.Info("  No DbContext registered; use Get<T>() for services.");
+        }
+
+        if (environment == "Production") Ui.Line("  You are connected to PRODUCTION. Be careful.", ConsoleColor.Red);
+    }
+
+    private static void PrintHelp()
+    {
+        Ui.Line("""
+              db                     Your DbContext, when the app registers exactly one
+              Get<T>()               Resolve a registered service, e.g. Get<IEmailSender>()
+              Services               The app's IServiceProvider (one scope for the session)
+              query.ToQueryString()  Show the SQL a LINQ query would run
+
+              Leave off the `;` to print a value. Tasks are awaited for you.
+              An unfinished line continues on the next one; a blank line runs it anyway.
+
+              reload!                Rebuild the app and start a fresh console
+              exit                   Leave (or Ctrl+D)
+            """);
+    }
+
+    private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
+    {
+        // Ctrl+C while something runs cancels it; at the prompt it exits, like most shells' REPLs.
+        if (_running is null) return;
+        e.Cancel = true;
+        _running.Cancel();
+    }
+
+    private static string FormatDiagnostic(Diagnostic diagnostic)
+    {
+        var line = diagnostic.Location.IsInSource ? diagnostic.Location.GetLineSpan().StartLinePosition : default;
+        return $"({line.Line + 1},{line.Character + 1}): {diagnostic.Id}: {diagnostic.GetMessage()}";
+    }
+
+    private static string TypeName(Type type) => "global::" + type.FullName!.Replace('+', '.');
+
+    private static string ShortEnvironment(string env) => env switch
+    {
+        "Development" => "dev",
+        "Production" => "prod",
+        _ => env.ToLowerInvariant(),
+    };
+}
