@@ -3,6 +3,14 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
 while the version is 0.x, a minor version (0.3.0) may change options or output.
 
+## 0.2.2
+
+### Fixed
+
+- Results are printed in one piece. Before, the app's own log output (such as EF Core's SQL log)
+  could land between `=>` and the value, which split more than half of the results in a session
+  that ran queries.
+
 ## 0.2.1
 
 ### Changed

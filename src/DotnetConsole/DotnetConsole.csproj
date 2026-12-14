@@ -19,7 +19,7 @@
     <PackageId>dotnet-console</PackageId>
     <AssemblyName>dotnet-console</AssemblyName>
     <RootNamespace>DotnetConsole</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <!-- Search on nuget.org matches the ID, title, tags and description. The ID can't contain a space,
          so the title, the first tag and the start of the description carry "dotnet console" as typed. -->
     <Title>dotnet console</Title>
