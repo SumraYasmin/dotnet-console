@@ -69,6 +69,18 @@ the C# compiler (about 17 MB) into your app, and its libraries could clash with 
 versions. The tool is built to stay outside your app: it starts your app in a separate process
 and keeps its own libraries isolated from it.
 
+### Previews
+
+New features are published as previews first (`0.3.0-preview.1`, ...) and become a stable release
+after they have run in real apps for a while. NuGet only installs a preview when you ask for one:
+
+```bash
+dotnet tool install -g dotnet-console --prerelease
+```
+
+`dotnet tool update -g dotnet-console --prerelease` moves to the newest preview, and
+`dotnet tool update -g dotnet-console` without the flag stays on stable releases.
+
 ### From source
 
 To try changes that aren't released yet, build the package yourself:
@@ -85,8 +97,9 @@ per-project manifest that depends on a local `artifacts` folder: it only exists 
 
 ### Requirements
 
-The .NET 8 SDK or newer (that is what it is tested with). Your app must target .NET 7 or newer and use the Generic Host
-(`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or `Host.CreateDefaultBuilder`).
+The .NET 8 SDK or newer (that is what it is tested with). Your app must target .NET 7 or .NET 8
+and use the Generic Host (`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or
+`Host.CreateDefaultBuilder`). See [Known limitations](#known-limitations) for what isn't covered yet.
 
 ## Usage
 
@@ -216,12 +229,37 @@ dotnet tool install dotnet-console --tool-path .tools --add-source artifacts
 PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
 ```
 
+## Known limitations
+
+What is and isn't covered today, so you know what to expect:
+
+- **.NET 9 and .NET 10 apps aren't tested yet.** CI covers .NET 7 and .NET 8 apps. Newer apps may
+  work, but there are no tests for them yet; support is the next thing being worked on.
+- **Databases:** CI runs against SQLite only. SQL Server and PostgreSQL go through the same EF Core
+  calls, but have no automated tests yet.
+- **Windows:** the code runs in CI on Windows, but the interactive keys (Tab, arrows, Ctrl+C)
+  have only been tried by hand on macOS.
+- **App setups:**
+  - `db` is set only when the app registers exactly one DbContext. With several, each one is
+    available under its own name.
+  - Apps using `AddDbContextFactory`, a DbContext in a separate class-library project, and
+    older `Startup.cs` apps haven't been tested yet.
+- **Your `Program.cs` runs up to `builder.Build()`.** Code before that line runs, for example
+  reading configuration from Azure Key Vault. Code after it (migrations, seeding, `app.Run()`)
+  doesn't.
+- **Sandbox mode** has its own limits; see [Sandbox](#sandbox).
+
+Found something that isn't listed? Please
+[open an issue](https://github.com/SumraYasmin/dotnet-console/issues) with the full output.
+
 ## Roadmap
 
-- Syntax highlighting at the prompt
-- Tables for lists of entities (Spectre.Console)
+- Support for .NET 9 and .NET 10 apps
+- Production safety: confirm before `SaveChanges` when started with `production`
+- Tables for lists of entities
+- More app setups: `AddDbContextFactory`, DbContexts in other projects, `Startup.cs` apps
 - A startup script per project (like `.irbrc`)
-- Production safety: confirm before `SaveChanges` when `-e Production`
+- Syntax highlighting at the prompt
 
 ## License
 

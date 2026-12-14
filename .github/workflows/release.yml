@@ -1,5 +1,9 @@
 # Publishes to NuGet when a version tag (v0.2.0) is pushed.
 #
+# Previews (v0.3.0-preview.1) are published the same way. NuGet only installs them for people who
+# ask with --prerelease, and the GitHub Release is marked as a pre-release. Their notes come from
+# the changelog section of the version they lead up to ("## 0.3.0 (in preview)").
+#
 # Uses NuGet trusted publishing: GitHub proves to nuget.org that this workflow in this repository
 # is running, and nuget.org returns an API key that expires after an hour. No long-lived key is
 # stored anywhere. The nuget.org trusted publishing policy must name this file: release.yml.
@@ -44,7 +48,10 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME doesn't match the project version $version. Bump <Version> first."
             exit 1
           fi
-          grep -q "^## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $version' section."; exit 1; }
+          base="${version%%-*}"   # 0.3.0-preview.1 -> 0.3.0
+          # A whole-version match: '## 0.2.1' must not match '## 0.2.10'.
+          awk -v v="## $base" '$0 == v || index($0, v " ") == 1 {found=1} END {exit !found}' CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no '## $base' section."; exit 1; }
 
       - name: Check the tag is on main
         run: |
@@ -75,6 +82,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          base="${version%%-*}"
           # The changelog section for this version, without its heading.
-          awk -v v="## $version" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" artifacts/*.nupkg --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          awk -v v="## $base" '$0 == v || index($0, v " ") == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          prerelease=()
+          if [ "$version" != "$base" ]; then
+            prerelease=(--prerelease)
+            printf '%s\n\n' "Preview of $base. Install with \`dotnet tool install -g dotnet-console --prerelease\`." | cat - notes.md > notes.tmp && mv notes.tmp notes.md
+          fi
+          gh release create "$GITHUB_REF_NAME" artifacts/*.nupkg --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag "${prerelease[@]}"
