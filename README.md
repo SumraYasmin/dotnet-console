@@ -29,22 +29,57 @@ SampleApp(dev)> Get<IGreeter>().Greet("Ada")
 
 ## Install
 
-Until the first NuGet release, install from source:
+There are two ways to install it. Both give you the same `dotnet console` command.
+
+### Per project (recommended for teams)
+
+Run this once in your repository, and commit the `.config/dotnet-tools.json` file it creates:
 
 ```bash
-git clone https://github.com/SumraYasmin/dotnet-console.git
-cd dotnet-console
-dotnet pack src/DotnetConsole -c Release -o artifacts
-dotnet tool install -g dotnet-console --add-source artifacts --prerelease
+dotnet new tool-manifest
+dotnet tool install dotnet-console
 ```
 
-Once it's on NuGet, it will be just:
+The manifest pins the version, like any other dependency. Everyone who clones the repository
+then runs `dotnet tool restore` once, and they all get exactly the same version. An upgrade
+(`dotnet tool update dotnet-console`) is a one-line change that goes through code review.
+
+Nothing is added to your app: the manifest only lists developer tools, so the tool never ends up
+in your build output or Docker image.
+
+### Global (quickest way to try it)
 
 ```bash
 dotnet tool install -g dotnet-console
 ```
 
-Requires the .NET 8 SDK or newer. Your app must target .NET 7 or newer and use the Generic Host
+This installs it once on your machine, for every project. It's handy for trying it out or for
+your own use, but each developer has to install and update it themselves.
+
+### Don't add it as a package reference
+
+Don't add `dotnet-console` to your project's `.csproj` with `PackageReference`. That would ship
+the C# compiler (about 15 MB) into your app, and its libraries could clash with your app's own
+versions. The tool is built to stay outside your app: it starts your app in a separate process
+and keeps its own libraries isolated from it.
+
+### Before the first NuGet release
+
+Until it's on NuGet, build the package from source:
+
+```bash
+git clone https://github.com/SumraYasmin/dotnet-console.git
+cd dotnet-console
+dotnet pack src/DotnetConsole -c Release -o artifacts
+dotnet tool install -g dotnet-console --add-source artifacts
+```
+
+For a per-project install, use the same `--add-source` with the full path to that `artifacts`
+folder. It only exists on your machine, so don't commit a manifest that depends on it.
+
+### Requirements
+
+The .NET 8 SDK or newer. Your app must target .NET 7 or newer and use the Generic Host
 (`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or `Host.CreateDefaultBuilder`).
 
 ## Usage
