@@ -151,8 +151,9 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
             if (showResult)
             {
-                Ui.Write("=> ", ConsoleColor.DarkGray);
-                Ui.Line(Printer.Format(value));
+                // Format first: printing a query runs it, and its SQL log must not land mid-result.
+                var text = Printer.Format(value);
+                Ui.Write([("=> ", ConsoleColor.DarkGray), (text + Environment.NewLine, null)]);
             }
 
             Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
