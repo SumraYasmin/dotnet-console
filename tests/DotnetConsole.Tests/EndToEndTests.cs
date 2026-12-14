@@ -13,6 +13,8 @@ public class EndToEndTests
 {
     private static readonly string Net8App = ConsoleRunner.Fixture("samples/SampleApp");
     private static readonly string Net7App = ConsoleRunner.Fixture("tests/Fixtures/Net7App");
+    private static readonly string Net9App = ConsoleRunner.Fixture("tests/Fixtures/Net9App");
+    private static readonly string Net10App = ConsoleRunner.Fixture("tests/Fixtures/Net10App");
     private static readonly string WorkerApp = ConsoleRunner.Fixture("tests/Fixtures/WorkerApp");
     private static readonly string SandboxApp = ConsoleRunner.Fixture("tests/Fixtures/SandboxApp");
 
@@ -40,6 +42,64 @@ public class EndToEndTests
         Assert.Contains("CS0103: The name 'foo' does not exist", result.Output);  // compile error
         Assert.Contains("InvalidOperationException: Sequence contains no elements", result.Output);
         Assert.Contains("=> \"ada@example.com\"", result.Output);                 // variables survive errors
+    }
+
+    [Fact]
+    public void Net9_app()
+    {
+        // .NET 9 has no host build of its own: the tool's net8 build runs inside the .NET 9 runtime.
+        var result = ConsoleRunner.Run(Net9App,
+        [
+            "db.Database.EnsureCreated()",
+            "db.Users.Count()",
+            "Environment.Version.Major",
+            "Get<IGreeter>().Greet(\"nine\")",
+            "exit",
+        ]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("=> 2", result.Output);
+        Assert.Contains("=> 9", result.Output);
+        Assert.Contains("=> \"Hi, nine!\"", result.Output);
+    }
+
+    [Fact]
+    public void Net10_app_that_ships_a_newer_roslyn_than_the_tool()
+    {
+        // The reverse of the .NET 7 case: the app's Roslyn (5.x) is newer than the tool's (4.11).
+        var result = ConsoleRunner.Run(Net10App,
+        [
+            "db.Database.EnsureCreated()",
+            "var ada = db.Users.First(u => u.Name == \"Ada\")",
+            "Environment.Version.Major",
+            "typeof(Microsoft.CodeAnalysis.SyntaxTree).Assembly.GetName().Version",
+            "exit",
+        ]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("=> User { Id = 1", result.Output);
+        Assert.Contains("=> 10", result.Output);
+        Assert.Contains("=> 5.0.0.0", result.Output); // the app's own Roslyn, not the tool's
+        Assert.DoesNotContain("FileLoadException", result.Output);
+    }
+
+    [Fact]
+    public void Net10_app_in_sandbox_mode()
+    {
+        // Sandbox drives EF Core through reflection; check it against EF Core 10.
+        var result = ConsoleRunner.Run(Net10App,
+        [
+            "db.Database.EnsureCreated()",
+            "db.Users.Add(new User { Email = \"x@y.z\", Name = \"X\" }); db.SaveChanges(); throw new Exception(\"after save\");",
+            "db.Users.Local.Count",
+            "exit",
+        ], "--sandbox");
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("(dev, sandbox)>", result.Output);
+        Assert.Contains("undid this line's database changes and cleared AppDbContext's tracked entities", result.Output);
+        Assert.Contains("=> 0", result.Output);
+        Assert.Contains("Sandbox: rolled back all database changes.", result.Output);
     }
 
     [Fact]

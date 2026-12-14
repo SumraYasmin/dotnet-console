@@ -186,7 +186,7 @@ internal static class Launcher
 
     private static bool Build(string project, string configuration)
     {
-        var (exitCode, output) = RunDotnet(["build", project, "-c", configuration, "-nologo", "-v", "q", "-clp:NoSummary;ErrorsOnly"]);
+        var (exitCode, output) = RunDotnet(project, ["build", project, "-c", configuration, "-nologo", "-v", "q", "-clp:NoSummary;ErrorsOnly"]);
         if (exitCode == 0) return true;
 
         Ui.Error("Build failed:");
@@ -196,7 +196,7 @@ internal static class Launcher
 
     private static string? GetTargetPath(string project, string configuration)
     {
-        var (exitCode, output) = RunDotnet(["msbuild", project, "-getProperty:TargetPath", $"-p:Configuration={configuration}", "-nologo"]);
+        var (exitCode, output) = RunDotnet(project, ["msbuild", project, "-getProperty:TargetPath", $"-p:Configuration={configuration}", "-nologo"]);
         var path = output.Trim();
         if (exitCode == 0 && path.Length > 0) return path;
 
@@ -248,21 +248,50 @@ internal static class Launcher
         return process.ExitCode;
     }
 
-    private static (int ExitCode, string Output) RunDotnet(IEnumerable<string> args)
+    private static (int ExitCode, string Output) RunDotnet(string project, IEnumerable<string> args)
     {
         var psi = new ProcessStartInfo(DotnetPath())
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // dotnet picks the SDK from the global.json nearest the *current folder*, so build from
+            // the project's folder: `dotnet console -p other/app` must use that app's SDK, not ours.
+            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(project))!,
         };
         foreach (var arg in args) psi.ArgumentList.Add(arg);
+        ClearLeakedBuildVariables(psi);
 
         using var process = Process.Start(psi)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
         return (process.ExitCode, stdout.Result + stderr.Result);
+    }
+
+    /// <summary>
+    /// MSBuild variables that pin a build to one SDK. They leak into processes started from inside
+    /// another build or test run (`dotnet test` sets them), and would make the app build with that
+    /// SDK instead of the one its own global.json asks for.
+    /// </summary>
+    internal static readonly string[] LeakedBuildVariables =
+    [
+        "MSBuildSDKsPath",
+        "MSBuildExtensionsPath",
+        "MSBUILD_EXE_PATH",
+        "MSBuildLoadMicrosoftTargetsReadOnly",
+    ];
+
+    internal static void ClearLeakedBuildVariables(ProcessStartInfo psi)
+    {
+        foreach (var name in LeakedBuildVariables)
+        {
+            // Environment names are case-sensitive on Linux and macOS, so match regardless of case.
+            foreach (var key in psi.Environment.Keys.Where(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                psi.Environment.Remove(key);
+            }
+        }
     }
 
     private static string DotnetPath()
