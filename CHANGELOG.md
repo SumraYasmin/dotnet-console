@@ -3,6 +3,19 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
 while the version is 0.x, a minor version (0.3.0) may change options or output.
 
+## 0.3.0 (in preview)
+
+### Added
+
+- Apps on .NET 9 and .NET 10 are tested and supported. The tool's .NET 8 build runs inside them,
+  so the prompt takes C# 13 (C# 14 syntax isn't available yet).
+
+### Fixed
+
+- `dotnet console -p path/to/app` now builds the app with the SDK the app's own `global.json`
+  asks for. Before, it used the one for the folder you ran it from, so a .NET 10 app failed to
+  build when run from a folder pinned to the .NET 8 SDK.
+
 ## 0.2.2
 
 ### Fixed

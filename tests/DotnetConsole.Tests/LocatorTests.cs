@@ -96,9 +96,30 @@ public sealed class LocatorTests : IDisposable
     [InlineData(6, null)]
     [InlineData(7, 7)]
     [InlineData(8, 8)]
+    [InlineData(9, 8)]
     [InlineData(10, 8)]
+    [InlineData(11, 8)]
     public void Picks_the_newest_host_the_app_can_run(int appMajor, int? expected)
     {
         Assert.Equal(expected, HostLocator.PickHostMajor(appMajor));
+    }
+
+    [Fact]
+    public void Builds_drop_msbuild_variables_that_pin_another_sdk()
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("dotnet");
+        psi.Environment["MSBuildSDKsPath"] = "/sdk/8.0.426/Sdks";
+        psi.Environment["MSBuildExtensionsPath"] = "/sdk/8.0.426/";
+        psi.Environment["msbuild_exe_path"] = "/sdk/8.0.426/MSBuild.dll";
+        psi.Environment["MSBUILDUSESERVER"] = "0";
+        psi.Environment["PATH"] = "/usr/bin";
+
+        Launcher.ClearLeakedBuildVariables(psi);
+
+        Assert.False(psi.Environment.ContainsKey("MSBuildSDKsPath"));
+        Assert.False(psi.Environment.ContainsKey("MSBuildExtensionsPath"));
+        Assert.False(psi.Environment.ContainsKey("msbuild_exe_path"));
+        Assert.Equal("0", psi.Environment["MSBUILDUSESERVER"]); // harmless ones stay
+        Assert.Equal("/usr/bin", psi.Environment["PATH"]);
     }
 }

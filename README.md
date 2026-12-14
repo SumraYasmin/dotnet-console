@@ -211,8 +211,9 @@ dotnet test
 
 `dotnet test` runs unit tests and end-to-end tests. The end-to-end tests boot real apps with the
 tool and type lines into it: `samples/SampleApp` (.NET 8, EF Core), `tests/Fixtures/Net7App`
-(.NET 7, ships its own Roslyn) and `tests/Fixtures/WorkerApp` (Generic Host, no EF Core). They
-need the .NET 7 and 8 runtimes installed.
+(.NET 7, ships its own Roslyn), `tests/Fixtures/Net9App` (.NET 9), `tests/Fixtures/Net10App`
+(.NET 10, ships a newer Roslyn than the tool's) and `tests/Fixtures/WorkerApp` (Generic Host, no
+EF Core). They need the .NET 10 SDK, plus the .NET 7, 8 and 9 runtimes.
 
 Run the tool from source against the sample:
 
