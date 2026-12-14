@@ -73,7 +73,10 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
         {
-            var history = History.Load(History.FileFor(appName, Directory.GetCurrentDirectory()));
+            // Up/Down still work within the session when saving is turned off.
+            var history = History.IsDisabled(Environment.GetEnvironmentVariable(History.DisableVariable))
+                ? History.InMemory()
+                : History.Load(History.FileFor(appName, Directory.GetCurrentDirectory()));
             _editor = new LineEditor(new SystemTerminal(), history,
                 (line, caret) => Completer.Complete(_state!.Script, _options, _pending, line, caret));
         }

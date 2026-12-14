@@ -6,10 +6,17 @@ namespace DotnetConsole.Editing;
 /// <summary>
 /// Lines typed at the prompt, saved per project so Up-arrow brings back yesterday's queries,
 /// like irb's history. Stored as one line per entry in ~/.dotnet-console/history/.
+///
+/// Typed lines can hold secrets or customer data, so on Linux and macOS the folder and files are
+/// readable only by their owner, and DOTNET_CONSOLE_NO_HISTORY=1 (or --no-history) turns saving off.
 /// </summary>
 internal sealed class History
 {
     public const int MaxEntries = 1000;
+    public const string DisableVariable = "DOTNET_CONSOLE_NO_HISTORY";
+
+    private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const UnixFileMode OwnerOnlyFolder = OwnerOnlyFile | UnixFileMode.UserExecute;
 
     private readonly List<string> _entries;
     private readonly string? _file;
@@ -24,6 +31,10 @@ internal sealed class History
 
     public static History InMemory(params string[] entries) => new([.. entries], null);
 
+    /// <summary>Whether the value of <see cref="DisableVariable"/> turns saving off.</summary>
+    public static bool IsDisabled(string? value) =>
+        value is not null && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("yes", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Loads history from a file; a missing or unreadable file starts empty.</summary>
     public static History Load(string? file)
     {
@@ -33,6 +44,7 @@ internal sealed class History
             if (file is not null && File.Exists(file))
             {
                 entries.AddRange(File.ReadAllLines(file).Where(l => l.Length > 0).TakeLast(MaxEntries));
+                MakePrivate(file); // files written by 0.1.x were readable by other users
             }
         }
         catch (IOException)
@@ -71,7 +83,21 @@ internal sealed class History
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            var folder = Path.GetDirectoryName(_file)!;
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(folder); // the user profile is already private on Windows
+            }
+            else
+            {
+                Directory.CreateDirectory(folder, OwnerOnlyFolder);
+                if (!File.Exists(_file))
+                {
+                    using (new FileStream(_file, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = OwnerOnlyFile }))
+                    {
+                    }
+                }
+            }
 
             // Append normally; rewrite now and then so the file never grows without bound.
             if (File.Exists(_file) && new FileInfo(_file).Length > 256 * 1024)
@@ -86,6 +112,23 @@ internal sealed class History
         catch (IOException)
         {
             // History is a convenience: never let it break the console.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static void MakePrivate(string file)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            if ((File.GetUnixFileMode(file) & ~OwnerOnlyFile) != 0) File.SetUnixFileMode(file, OwnerOnlyFile);
+            var folder = Path.GetDirectoryName(file)!;
+            if ((File.GetUnixFileMode(folder) & ~OwnerOnlyFolder) != 0) File.SetUnixFileMode(folder, OwnerOnlyFolder);
+        }
+        catch (IOException)
+        {
         }
         catch (UnauthorizedAccessException)
         {

@@ -29,11 +29,17 @@ SampleApp(dev)> Get<IGreeter>().Greet("Ada")
 
 ## Install
 
+> **Not on NuGet yet.** The `dotnet tool install dotnet-console` commands below are for after the
+> first release. Until then, use [the from-source steps](#before-the-first-nuget-release). Don't
+> install a `dotnet-console` package from NuGet before this README says it has been released:
+> it would not be this project.
+
 There are two ways to install it. Both give you the same `dotnet console` command.
 
 ### Per project (recommended for teams)
 
-Run this once in your repository, and commit the `.config/dotnet-tools.json` file it creates:
+Run this once at the root of your repository, and commit the `.config/dotnet-tools.json` file it
+creates. `dotnet console` then works from any folder inside the repository:
 
 ```bash
 dotnet new tool-manifest
@@ -59,7 +65,7 @@ your own use, but each developer has to install and update it themselves.
 ### Don't add it as a package reference
 
 Don't add `dotnet-console` to your project's `.csproj` with `PackageReference`. That would ship
-the C# compiler (about 15 MB) into your app, and its libraries could clash with your app's own
+the C# compiler (about 17 MB) into your app, and its libraries could clash with your app's own
 versions. The tool is built to stay outside your app: it starts your app in a separate process
 and keeps its own libraries isolated from it.
 
@@ -79,7 +85,7 @@ folder. It only exists on your machine, so don't commit a manifest that depends 
 
 ### Requirements
 
-The .NET 8 SDK or newer. Your app must target .NET 7 or newer and use the Generic Host
+The .NET 8 SDK or newer (that is what it is tested with). Your app must target .NET 7 or newer and use the Generic Host
 (`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or `Host.CreateDefaultBuilder`).
 
 ## Usage
@@ -90,6 +96,7 @@ dotnet console production      # or: -e Production
 dotnet console -p src/Api      # pick the project when it can't guess
 dotnet console --no-build      # skip the build
 dotnet console --sandbox       # roll back every database change on exit
+dotnet console --no-history    # don't save typed lines
 ```
 
 It finds the project the way you would: a `.csproj` in the current folder (or a parent folder).
@@ -117,6 +124,17 @@ At the prompt:
 All your project's namespaces, plus `System.Linq` and `Microsoft.EntityFrameworkCore`, are
 imported, so `User` works instead of `MyApp.Models.User`. The SQL EF runs shows up the same
 way it does when your app runs, through your app's own logging settings.
+
+## History
+
+Lines you type are saved per project in `~/.dotnet-console/history/`, so Up-arrow brings back
+earlier queries, even from yesterday. Anything you type ends up there, including connection
+strings, tokens or customer data in a query.
+
+- On Linux and macOS, the folder and files are readable only by you.
+- To stop saving, start with `dotnet console --no-history`, or set `DOTNET_CONSOLE_NO_HISTORY=1`
+  in your shell profile to turn it off for good. Up-arrow still works within the session.
+- To clear it, delete the folder.
 
 ## Sandbox
 
