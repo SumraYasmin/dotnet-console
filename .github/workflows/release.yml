@@ -1,0 +1,80 @@
+# Publishes to NuGet when a version tag (v0.2.0) is pushed.
+#
+# Uses NuGet trusted publishing: GitHub proves to nuget.org that this workflow in this repository
+# is running, and nuget.org returns an API key that expires after an hour. No long-lived key is
+# stored anywhere. The nuget.org trusted publishing policy must name this file: release.yml.
+#
+# One repository variable is needed: NUGET_USER, the nuget.org account name (not an email).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to NuGet
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # lets nuget.org verify this workflow (trusted publishing)
+      contents: write   # creates the GitHub Release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, to check the tag is on main
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            7.0.x
+            8.0.x
+
+      - name: Check the tag matches the project version
+        run: |
+          version=$(dotnet msbuild src/DotnetConsole/DotnetConsole.csproj -getProperty:Version)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the project version $version. Bump <Version> first."
+            exit 1
+          fi
+          grep -q "^## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $version' section."; exit 1; }
+
+      - name: Check the tag is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME isn't on main."; exit 1; }
+
+      - run: dotnet restore
+      - run: dotnet build -c Release --no-restore
+      - run: dotnet test -c Release --no-build
+
+      - name: Pack
+        run: dotnet pack src/DotnetConsole -c Release --no-build -o artifacts
+
+      - name: Log in to NuGet (short-lived key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push to NuGet
+        run: >
+          dotnet nuget push "artifacts/*.nupkg"
+          --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The changelog section for this version, without its heading.
+          awk -v v="## $version" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" artifacts/*.nupkg --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
