@@ -19,9 +19,12 @@
     <PackageId>dotnet-console</PackageId>
     <AssemblyName>dotnet-console</AssemblyName>
     <RootNamespace>DotnetConsole</RootNamespace>
-    <Version>0.2.0</Version>
-    <Description>A Rails-console-style REPL for .NET apps: boots your app and gives you a C# prompt with your DbContext and services ready to use.</Description>
-    <PackageTags>repl;console;efcore;rails;cli</PackageTags>
+    <Version>0.2.1</Version>
+    <!-- Search on nuget.org matches the ID, title, tags and description. The ID can't contain a space,
+         so the title, the first tag and the start of the description carry "dotnet console" as typed. -->
+    <Title>dotnet console</Title>
+    <Description>dotnet console: a Rails-console-style REPL for .NET apps. Run `dotnet console` in your project to boot your app and get an interactive C# prompt with your EF Core DbContext and services ready to use.</Description>
+    <PackageTags>dotnet-console;console;repl;interactive;efcore;entity-framework-core;dbcontext;rails-console;csharp;cli;dotnet-tool</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Authors>Sumra Yasmin</Authors>

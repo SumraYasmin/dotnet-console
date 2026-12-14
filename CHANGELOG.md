@@ -3,6 +3,13 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
 while the version is 0.x, a minor version (0.3.0) may change options or output.
 
+## 0.2.1
+
+### Changed
+
+- The package title, description and tags make it easier to find on nuget.org when searching for
+  "dotnet console", "repl" or "efcore". No code changes.
+
 ## 0.2.0 (first NuGet release)
 
 The first version published to NuGet. Earlier 0.1.x versions were only built from source.
