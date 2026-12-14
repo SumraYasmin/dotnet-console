@@ -19,11 +19,23 @@
     <PackageId>dotnet-console</PackageId>
     <AssemblyName>dotnet-console</AssemblyName>
     <RootNamespace>DotnetConsole</RootNamespace>
-    <Version>0.1.8</Version>
+    <Version>0.2.0</Version>
     <Description>A Rails-console-style REPL for .NET apps: boots your app and gives you a C# prompt with your DbContext and services ready to use.</Description>
     <PackageTags>repl;console;efcore;rails;cli</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Authors>Sumra Yasmin</Authors>
+    <Copyright>Copyright (c) 2026 Sumra Yasmin</Copyright>
+    <PackageProjectUrl>https://github.com/SumraYasmin/dotnet-console</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/SumraYasmin/dotnet-console</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageReleaseNotes>https://github.com/SumraYasmin/dotnet-console/blob/main/CHANGELOG.md</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <!-- Reproducible builds for what CI publishes: source paths in the package don't depend on the build machine. -->
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
   <!-- Each Roslyn version is the newest whose System.Collections.Immutable / System.Reflection.Metadata

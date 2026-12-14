@@ -1,9 +1,10 @@
 # dotnet console
 
 [![CI](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml/badge.svg)](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/dotnet-console.svg)](https://www.nuget.org/packages/dotnet-console)
 
-> **Early preview.** It works on real apps (.NET 7 and 8), but it isn't on NuGet yet and things
-> will change. Bug reports with the full output are very welcome.
+> **Early version (0.x).** It works on real apps (.NET 7 and 8), but options and output may still
+> change between versions. Bug reports with the full output are very welcome.
 
 A Rails-console-style prompt for .NET apps. Run it in your project and you get a C# prompt
 with your app already booted: your `DbContext` as `db`, every registered service, and your
@@ -29,10 +30,9 @@ SampleApp(dev)> Get<IGreeter>().Greet("Ada")
 
 ## Install
 
-> **Not on NuGet yet.** The `dotnet tool install dotnet-console` commands below are for after the
-> first release. Until then, use [the from-source steps](#before-the-first-nuget-release). Don't
-> install a `dotnet-console` package from NuGet before this README says it has been released:
-> it would not be this project.
+The package is [`dotnet-console` on NuGet](https://www.nuget.org/packages/dotnet-console), owned by
+the `SumraYasmin` account. Every version is published by this repository's
+[release workflow](https://github.com/SumraYasmin/dotnet-console/actions/workflows/release.yml).
 
 There are two ways to install it. Both give you the same `dotnet console` command.
 
@@ -69,9 +69,9 @@ the C# compiler (about 17 MB) into your app, and its libraries could clash with 
 versions. The tool is built to stay outside your app: it starts your app in a separate process
 and keeps its own libraries isolated from it.
 
-### Before the first NuGet release
+### From source
 
-Until it's on NuGet, build the package from source:
+To try changes that aren't released yet, build the package yourself:
 
 ```bash
 git clone https://github.com/SumraYasmin/dotnet-console.git
@@ -80,8 +80,8 @@ dotnet pack src/DotnetConsole -c Release -o artifacts
 dotnet tool install -g dotnet-console --add-source artifacts
 ```
 
-For a per-project install, use the same `--add-source` with the full path to that `artifacts`
-folder. It only exists on your machine, so don't commit a manifest that depends on it.
+If you already have it installed, use `dotnet tool update` instead of `install`. Don't commit a
+per-project manifest that depends on a local `artifacts` folder: it only exists on your machine.
 
 ### Requirements
 

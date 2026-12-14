@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
+while the version is 0.x, a minor version (0.3.0) may change options or output.
+
+## 0.2.0 (first NuGet release)
+
+The first version published to NuGet. Earlier 0.1.x versions were only built from source.
+
+### Added
+
+- **`dotnet console`**: builds your project, boots it without starting the web server or background
+  services, and opens a C# prompt with your services and configuration.
+  - Your DbContext is available as `db` (when the app registers exactly one), and every DbContext
+    under its own name.
+  - `Get<T>()` resolves any registered service.
+  - Environments: `dotnet console production`, or `-e Staging`.
+  - `-p` picks the project, `--no-build` skips the build, and `reload!` rebuilds and restarts.
+- **Rails-style input.** You can leave off `;`. Results are printed, and Tasks are awaited for you.
+- **Line editing:**
+  - Tab completion from the C# compiler.
+  - Up/Down history saved per project, with prefix search.
+  - Cursor and word movement, and Ctrl+C to drop a line.
+- **`--sandbox`.** Every database change is rolled back when you leave.
+  - A failing line undoes only itself.
+  - The console stops at once if code commits the sandbox transaction.
+  - It refuses to start, and says why, with retrying execution strategies or the in-memory provider.
+- **History privacy.** History files are readable only by you on Linux and macOS. `--no-history`
+  or `DOTNET_CONSOLE_NO_HISTORY=1` turns saving off.
+- **Supported apps:** .NET 7 and .NET 8 apps using the Generic Host, including apps that ship their
+  own version of the C# compiler.
