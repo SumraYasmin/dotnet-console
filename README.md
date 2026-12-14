@@ -97,8 +97,8 @@ per-project manifest that depends on a local `artifacts` folder: it only exists 
 
 ### Requirements
 
-The .NET 8 SDK or newer (that is what it is tested with). Your app must target .NET 7 or .NET 8
-and use the Generic Host (`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or
+The .NET 8 SDK or newer, plus whichever SDK your app needs to build (the .NET 10 SDK for a .NET 10
+app). Your app must target .NET 7, 8, 9 or 10 and use the Generic Host (`WebApplication.CreateBuilder`, `Host.CreateApplicationBuilder` or
 `Host.CreateDefaultBuilder`). See [Known limitations](#known-limitations) for what isn't covered yet.
 
 ## Usage
@@ -234,8 +234,10 @@ PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
 
 What is and isn't covered today, so you know what to expect:
 
-- **.NET 9 and .NET 10 apps aren't tested yet.** CI covers .NET 7 and .NET 8 apps. Newer apps may
-  work, but there are no tests for them yet; support is the next thing being worked on.
+- **.NET 9 and .NET 10 apps are tested from 0.3.0** (a [preview](#previews) for now). CI covers apps
+  on .NET 7, 8, 9 and 10.
+- **C# 13 at the prompt.** The prompt compiles with the tool's own compiler, so C# 14 syntax isn't
+  available yet, even in a .NET 10 app. Your app's own code can use any version.
 - **Databases:** CI runs against SQLite only. SQL Server and PostgreSQL go through the same EF Core
   calls, but have no automated tests yet.
 - **Windows:** the code runs in CI on Windows, but the interactive keys (Tab, arrows, Ctrl+C)
@@ -255,7 +257,6 @@ Found something that isn't listed? Please
 
 ## Roadmap
 
-- Support for .NET 9 and .NET 10 apps
 - Production safety: confirm before `SaveChanges` when started with `production`
 - Tables for lists of entities
 - More app setups: `AddDbContextFactory`, DbContexts in other projects, `Startup.cs` apps
