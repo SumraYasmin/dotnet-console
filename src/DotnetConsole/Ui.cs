@@ -12,9 +12,14 @@ internal static class Ui
     private static readonly bool UseColor =
         !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null;
 
-    // Outside Windows the terminal understands ANSI colour codes, so colour and text can go out
-    // together. The classic Windows console sets colour through a separate API call instead.
-    private static readonly bool UseAnsi = UseColor && !OperatingSystem.IsWindows();
+    // Outside Windows, terminals that declare colour support understand ANSI codes, so colour and
+    // text can go out together. Elsewhere (TERM=dumb, no TERM, the classic Windows console), .NET's
+    // ForegroundColor knows what the terminal supports, so it stays in charge there.
+    private static readonly bool UseAnsi =
+        UseColor && SupportsAnsi(Environment.GetEnvironmentVariable("TERM"), OperatingSystem.IsWindows());
+
+    internal static bool SupportsAnsi(string? term, bool isWindows) =>
+        !isWindows && !string.IsNullOrEmpty(term) && term != "dumb";
 
     public static void Write(string text, ConsoleColor? color = null) => Write([(text, color)]);
 
