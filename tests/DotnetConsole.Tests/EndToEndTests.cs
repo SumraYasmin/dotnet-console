@@ -14,6 +14,7 @@ public class EndToEndTests
     private static readonly string Net8App = ConsoleRunner.Fixture("samples/SampleApp");
     private static readonly string Net7App = ConsoleRunner.Fixture("tests/Fixtures/Net7App");
     private static readonly string WorkerApp = ConsoleRunner.Fixture("tests/Fixtures/WorkerApp");
+    private static readonly string SandboxApp = ConsoleRunner.Fixture("tests/Fixtures/SandboxApp");
 
     [Fact]
     public void Net8_web_app_queries_services_and_errors()
@@ -94,6 +95,157 @@ public class EndToEndTests
         Assert.True(result.ExitCode == 0, result.ToString());
         Assert.Contains("Reloading...", result.Output);
         Assert.Equal(2, result.Output.Split("dotnet console for SampleApp").Length - 1);
+    }
+
+    [Fact]
+    public void Sandbox_rolls_back_everything_on_exit()
+    {
+        var database = Path.Combine(Path.GetTempPath(), $"dotnet-console-sandbox-{Guid.NewGuid():N}.db");
+        try
+        {
+            var setup = ConsoleRunner.RunOnDatabase(database, Net8App, ["db.Database.EnsureCreated()", "exit"]);
+            Assert.True(setup.ExitCode == 0, setup.ToString());
+
+            var sandboxed = ConsoleRunner.RunOnDatabase(database, Net8App,
+            [
+                "db.Users.Add(new User { Email = \"temp@example.com\", Name = \"Temp\" }); db.SaveChanges()",
+                "db.Users.Count()",                                                           // 3: sees its own change
+                "db.Users.Add(new User { Id = 1, Email = \"dup\", Name = \"Dup\" }); db.SaveChanges()", // fails
+                "db.ChangeTracker.Clear()",
+                "db.Users.Count()",                                                           // still 3: only the failed line was undone
+                "db.Posts.ExecuteDelete()",
+                "exit",
+            ], "--sandbox");
+
+            Assert.True(sandboxed.ExitCode == 0, sandboxed.ToString());
+            Assert.Contains("(dev, sandbox)>", sandboxed.Output);
+            Assert.Contains("Sandbox: changes through AppDbContext are rolled back", sandboxed.Output);
+            Assert.Equal(["=> 1", "=> 3", "=> null", "=> 3"], ResultLines(sandboxed.Output).Take(4));
+            Assert.Contains("UNIQUE constraint failed", sandboxed.Output);
+            Assert.Contains("Sandbox: rolled back all database changes.", sandboxed.Output);
+
+            var after = ConsoleRunner.RunOnDatabase(database, Net8App,
+                ["db.Users.Count() * 100 + db.Posts.Count()", "exit"], "--no-build");
+
+            Assert.True(after.ExitCode == 0, after.ToString());
+            Assert.Contains("=> 202", after.Output); // 2 users, 2 posts: as before the sandbox
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(database)!, Path.GetFileName(database) + "*"))
+            {
+                try { File.Delete(file); } catch { /* best effort */ }
+            }
+        }
+    }
+
+    [Fact]
+    public void Sandbox_stops_the_console_when_code_commits_its_transaction()
+    {
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "db.Items.Add(new Item { Name = \"kept\" }); db.SaveChanges()",
+                "db.Database.CommitTransaction()",
+                "db.Items.Add(new Item { Name = \"never\" }); db.SaveChanges()",
+                "exit",
+            ], "--sandbox");
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains("Sandbox ended: code in this line committed or rolled back", result.Output);
+            Assert.DoesNotContain("rolled back all database changes", result.Output);
+
+            // The commit really happened (nothing can undo it), but the console stopped before the next line.
+            var after = ConsoleRunner.RunOnDatabase(database, SandboxApp, ["string.Join(\",\", db.Items.Select(i => i.Name))", "exit"], "--no-build");
+            Assert.Contains("=> \"kept\"", after.Output);
+        });
+    }
+
+    [Fact]
+    public void Sandbox_refuses_a_retrying_execution_strategy_up_front()
+    {
+        var result = ConsoleRunner.Run(SandboxApp, ["exit"], "production", "--sandbox");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("--sandbox can't run with ShopDb: its database retries failed commands", result.Output);
+        Assert.DoesNotContain("sandbox)>", result.Output);
+    }
+
+    [Fact]
+    public void Sandbox_failed_line_clears_entities_it_saved_and_explains_nested_transactions()
+    {
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "db.Items.Add(new Item { Name = \"ghost\" }); db.SaveChanges(); throw new Exception(\"later step failed\");",
+                "db.Items.Local.Count * 10 + db.Items.Count()",
+                "Get<ItemImporter>().Import(\"x\")",
+                "exit",
+            ], "--sandbox", "--no-build");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Contains("undid this line's database changes and cleared ShopDb's tracked entities", result.Output);
+            Assert.Equal(["=> 0"], ResultLines(result.Output));
+            Assert.Contains("starts its own transaction, and EF Core can't nest one", result.Output);
+        });
+    }
+
+    [Fact]
+    public void Sandbox_on_sqlite_does_not_lock_out_other_writers_until_it_uses_the_database()
+    {
+        WithDatabase(database =>
+        {
+            // Another connection writes while the sandbox is open but hasn't touched the database yet.
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "using (var other = new Microsoft.Data.Sqlite.SqliteConnection(db.Database.GetConnectionString())) { other.Open(); var command = other.CreateCommand(); command.CommandTimeout = 2; command.CommandText = \"insert into Items (Name) values ('outside')\"; command.ExecuteNonQuery(); }",
+                "db.Items.Count()",
+                "exit",
+            ], "--sandbox", "--no-build");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.DoesNotContain("locked", result.Output);
+            Assert.Equal(["=> 1"], ResultLines(result.Output));
+        });
+    }
+
+    /// <summary>A SandboxApp database with its tables created, deleted afterwards.</summary>
+    private static void WithDatabase(Action<string> test)
+    {
+        var database = Path.Combine(Path.GetTempPath(), $"dotnet-console-sandbox-{Guid.NewGuid():N}.db");
+        try
+        {
+            var setup = ConsoleRunner.RunOnDatabase(database, SandboxApp, ["db.Database.EnsureCreated()", "exit"]);
+            Assert.True(setup.ExitCode == 0, setup.ToString());
+            test(database);
+        }
+        finally
+        {
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(database)!, Path.GetFileName(database) + "*"))
+            {
+                try { File.Delete(file); } catch { /* best effort */ }
+            }
+        }
+    }
+
+    /// <summary>The `=> value` lines, in order.</summary>
+    private static List<string> ResultLines(string output) =>
+        output.Split('\n')
+            .Select(line => line.Trim())
+            .Select(line => line.Contains("=> ") ? line[line.IndexOf("=> ", StringComparison.Ordinal)..] : null)
+            .OfType<string>()
+            .ToList();
+
+    [Fact]
+    public void Sandbox_refuses_to_start_without_a_db_context()
+    {
+        var result = ConsoleRunner.Run(WorkerApp, ["exit"], "--sandbox");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("--sandbox needs a DbContext", result.Output);
+        Assert.DoesNotContain("(dev, sandbox)>", result.Output);
     }
 
     [Fact]

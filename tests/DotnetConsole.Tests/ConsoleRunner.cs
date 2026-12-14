@@ -20,7 +20,14 @@ internal static class ConsoleRunner
         public override string ToString() => $"exit {ExitCode}:\n{Output}";
     }
 
-    public static Result Run(string workingDirectory, IEnumerable<string> lines, params string[] args)
+    public static Result Run(string workingDirectory, IEnumerable<string> lines, params string[] args) =>
+        RunCore(workingDirectory, lines, database: null, args);
+
+    /// <summary>Runs against a SQLite file the caller owns, so several runs can share data.</summary>
+    public static Result RunOnDatabase(string database, string workingDirectory, IEnumerable<string> lines, params string[] args) =>
+        RunCore(workingDirectory, lines, database, args);
+
+    private static Result RunCore(string workingDirectory, IEnumerable<string> lines, string? database, string[] args)
     {
         var tool = Path.Combine(RepoRoot, "src", "DotnetConsole", "bin", Configuration, "net8.0", "dotnet-console.dll");
         if (!File.Exists(tool)) throw new InvalidOperationException($"Build the solution first; {tool} is missing.");
@@ -36,8 +43,8 @@ internal static class ConsoleRunner
         psi.ArgumentList.Add(tool);
         foreach (var arg in args) psi.ArgumentList.Add(arg);
 
-        // A fresh SQLite file per run, so tests never share data.
-        var db = Path.Combine(Path.GetTempPath(), $"dotnet-console-test-{Guid.NewGuid():N}.db");
+        // A fresh SQLite file per run unless the caller gave one, so tests never share data by accident.
+        var db = database ?? Path.Combine(Path.GetTempPath(), $"dotnet-console-test-{Guid.NewGuid():N}.db");
         psi.Environment["ConnectionStrings__Default"] = $"Data Source={db}";
         psi.Environment["NO_COLOR"] = "1";
         psi.Environment.Remove("ASPNETCORE_ENVIRONMENT");
@@ -56,7 +63,10 @@ internal static class ConsoleRunner
             throw new TimeoutException($"dotnet console did not exit.\n{stdout.Result}{stderr.Result}");
         }
 
-        try { File.Delete(db); } catch { /* best effort */ }
+        if (database is null)
+        {
+            try { File.Delete(db); } catch { /* best effort */ }
+        }
         return new Result(process.ExitCode, stdout.Result + stderr.Result);
     }
 

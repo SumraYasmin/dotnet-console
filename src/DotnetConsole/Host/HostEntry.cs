@@ -12,9 +12,11 @@ internal static class HostEntry
     public static async Task<int> RunAsync(string[] args)
     {
         string? assemblyPath = null;
+        var sandboxRequested = false;
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--assembly" && i + 1 < args.Length) assemblyPath = args[++i];
+            else if (args[i] == "--sandbox") sandboxRequested = true;
         }
 
         if (assemblyPath is null)
@@ -48,8 +50,31 @@ internal static class HostEntry
 
         await using (session)
         {
-            var repl = new Repl(session, appName, environment);
-            return await repl.RunAsync();
+            Sandbox? sandbox = null;
+            if (sandboxRequested)
+            {
+                try
+                {
+                    sandbox = Sandbox.Start(session);
+                }
+                catch (BootException ex)
+                {
+                    Ui.Error(ex.Message);
+                    return 1;
+                }
+            }
+
+            try
+            {
+                var repl = new Repl(session, appName, environment, sandbox);
+                return await repl.RunAsync();
+            }
+            finally
+            {
+                // On exit and on reload!. If the process dies instead, the database rolls the
+                // uncommitted transaction back by itself.
+                sandbox?.RollBack();
+            }
         }
     }
 }

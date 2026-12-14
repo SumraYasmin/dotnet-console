@@ -11,7 +11,7 @@ namespace DotnetConsole;
 /// </summary>
 internal static class Launcher
 {
-    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration);
+    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration, bool Sandbox);
 
     public static int Run(string[] args)
     {
@@ -66,7 +66,7 @@ internal static class Launcher
             var host = HostLocator.Find(runtimeConfig);
             if (host is null) return 1;
 
-            var exitCode = StartHost(host, targetPath, depsFile, runtimeConfig, projectDir, options.Environment);
+            var exitCode = StartHost(host, targetPath, depsFile, runtimeConfig, projectDir, options.Environment, options.Sandbox);
 
             if (exitCode == HostEntry.ReloadExitCode)
             {
@@ -83,6 +83,7 @@ internal static class Launcher
         string? project = null;
         string? environment = null;
         var noBuild = false;
+        var sandbox = false;
         var configuration = "Debug";
 
         for (var i = 0; i < args.Length; i++)
@@ -108,6 +109,9 @@ internal static class Launcher
                 case "--no-build":
                     noBuild = true;
                     break;
+                case "-s" or "--sandbox":
+                    sandbox = true;
+                    break;
                 default:
                     // Rails style: `dotnet console production`
                     if (!arg.StartsWith('-') && environment is null)
@@ -124,7 +128,7 @@ internal static class Launcher
                         ?? System.Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
                         ?? "Development";
 
-        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration);
+        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox);
     }
 
     private static string NormalizeEnvironment(string env) => env.ToLowerInvariant() switch
@@ -153,11 +157,13 @@ internal static class Launcher
               dotnet console                  Boot the app in this folder (Development)
               dotnet console production       Same, with ASPNETCORE_ENVIRONMENT=Production
               dotnet console -p src/Api       Pick the project explicitly
+              dotnet console --sandbox        Roll back every database change on exit
 
             Options:
               -e, --environment <name>    Environment to boot (default: Development)
               -p, --project <path>        Project file or folder (default: found automatically)
               -c, --configuration <name>  Build configuration (default: Debug)
+              -s, --sandbox               Run in one database transaction, rolled back on exit
                   --no-build              Use the last build as-is
               -h, --help                  Show this help
                   --version               Show the version
@@ -191,7 +197,7 @@ internal static class Launcher
         return null;
     }
 
-    private static int StartHost(string self, string targetPath, string depsFile, string runtimeConfig, string projectDir, string environment)
+    private static int StartHost(string self, string targetPath, string depsFile, string runtimeConfig, string projectDir, string environment, bool sandbox)
     {
         var psi = new ProcessStartInfo(DotnetPath())
         {
@@ -212,6 +218,7 @@ internal static class Launcher
         psi.ArgumentList.Add(HostEntry.Verb);
         psi.ArgumentList.Add("--assembly");
         psi.ArgumentList.Add(targetPath);
+        if (sandbox) psi.ArgumentList.Add("--sandbox");
 
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
         psi.Environment["DOTNET_ENVIRONMENT"] = environment;
