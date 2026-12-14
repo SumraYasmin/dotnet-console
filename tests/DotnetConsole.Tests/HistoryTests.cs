@@ -46,6 +46,42 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void Files_are_readable_only_by_their_owner()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var file = Path.Combine(_dir, "private", "app.txt");
+        History.Load(file).Add("db.Users.Where(u => u.Email == \"someone@example.com\")");
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.GetDirectoryName(file)!));
+    }
+
+    [Fact]
+    public void Older_files_readable_by_others_are_made_private_on_load()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var file = Path.Combine(_dir, "old.txt");
+        File.WriteAllText(file, "secret\n");
+        File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+        History.Load(file);
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+    }
+
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("true", true)]
+    [InlineData("YES", true)]
+    [InlineData("0", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Saving_can_be_turned_off(string? value, bool disabled) =>
+        Assert.Equal(disabled, History.IsDisabled(value));
+
+    [Fact]
     public void Each_project_gets_its_own_file()
     {
         var a = History.FileFor("Api", "/work/one/Api");

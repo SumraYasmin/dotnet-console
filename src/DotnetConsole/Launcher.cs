@@ -11,7 +11,7 @@ namespace DotnetConsole;
 /// </summary>
 internal static class Launcher
 {
-    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration, bool Sandbox);
+    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration, bool Sandbox, bool NoHistory);
 
     public static int Run(string[] args)
     {
@@ -42,6 +42,9 @@ internal static class Launcher
 
         var projectDir = Path.GetDirectoryName(project)!;
         var projectName = Path.GetFileNameWithoutExtension(project);
+
+        // The console process inherits this; the variable also works on its own.
+        if (options.NoHistory) Environment.SetEnvironmentVariable(Editing.History.DisableVariable, "1");
 
         while (true)
         {
@@ -84,6 +87,7 @@ internal static class Launcher
         string? environment = null;
         var noBuild = false;
         var sandbox = false;
+        var noHistory = false;
         var configuration = "Debug";
 
         for (var i = 0; i < args.Length; i++)
@@ -112,6 +116,9 @@ internal static class Launcher
                 case "-s" or "--sandbox":
                     sandbox = true;
                     break;
+                case "--no-history":
+                    noHistory = true;
+                    break;
                 default:
                     // Rails style: `dotnet console production`
                     if (!arg.StartsWith('-') && environment is null)
@@ -128,7 +135,7 @@ internal static class Launcher
                         ?? System.Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
                         ?? "Development";
 
-        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox);
+        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox, noHistory);
     }
 
     private static string NormalizeEnvironment(string env) => env.ToLowerInvariant() switch
@@ -165,6 +172,7 @@ internal static class Launcher
               -c, --configuration <name>  Build configuration (default: Debug)
               -s, --sandbox               Run in one database transaction, rolled back on exit
                   --no-build              Use the last build as-is
+                  --no-history            Don't save typed lines (or set DOTNET_CONSOLE_NO_HISTORY=1)
               -h, --help                  Show this help
                   --version               Show the version
 
