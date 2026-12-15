@@ -437,7 +437,7 @@ public class EndToEndTests
     [Fact]
     public void Exit_leaves_even_in_the_middle_of_an_unfinished_statement()
     {
-        var result = ConsoleRunner.Run(Net8App, ["db.Users.Count(", "Get<System.Text.StringBuilder>()", "exit", "Console.WriteLine(\"after exit\")"], "--no-build");
+        var result = ConsoleRunner.Run(Net8App, ["db.Users.Count(", "Get<System.Text.StringBuilder>()", "exit", "Console.WriteLine(\"after exit\")"]);
 
         Assert.True(result.ExitCode == 0, result.ToString());
         Assert.Contains("Left without running the unfinished statement: db.Users.Count( Get<System.Text.StringBuilder>()", result.Output);
@@ -448,7 +448,7 @@ public class EndToEndTests
     [Fact]
     public void Piped_input_is_echoed_one_line_per_prompt_and_ends_with_a_newline()
     {
-        var result = ConsoleRunner.Run(Net8App, ["if (true)", "{", "    Console.WriteLine(\"inside\");", "}", "exit"], "--no-build");
+        var result = ConsoleRunner.Run(Net8App, ["if (true)", "{", "    Console.WriteLine(\"inside\");", "}", "exit"]);
 
         Assert.True(result.ExitCode == 0, result.ToString());
         Assert.Contains("SampleApp(dev)> if (true)\n", result.Output.Replace("\r\n", "\n"));
@@ -459,7 +459,7 @@ public class EndToEndTests
     [Fact]
     public void Failed_lines_show_their_timing_and_the_banner_shows_aliases_on_one_row()
     {
-        var result = ConsoleRunner.Run(Net8App, ["int.Parse(\"nope\")", "exit"], "--no-build");
+        var result = ConsoleRunner.Run(Net8App, ["int.Parse(\"nope\")", "exit"]);
 
         var lines = result.Output.Replace("\r\n", "\n").Split('\n');
         var error = Array.FindIndex(lines, l => l.StartsWith("FormatException"));
