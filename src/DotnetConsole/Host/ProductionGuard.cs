@@ -215,6 +215,10 @@ internal sealed class ProductionGuard : IObserver<DiagnosticListener>, IObserver
 
     internal static bool LooksLikeWrite(string sql) => WriteStatement.IsMatch(sql);
 
+    /// <summary>Whether a command would change the database, SaveChanges' own commands included.</summary>
+    internal static bool IsWrite(object commandPayload) =>
+        Property(commandPayload, "CommandSource")?.ToString() == "SaveChanges" || CommandQuestion(commandPayload) is not null;
+
     private static (int Added, int Modified, int Deleted)? CountChanges(object context)
     {
         int added = 0, modified = 0, deleted = 0;
