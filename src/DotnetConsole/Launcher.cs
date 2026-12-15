@@ -100,7 +100,7 @@ internal static class Launcher
                     PrintHelp();
                     return null;
                 case "--version":
-                    Ui.Line(typeof(Launcher).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown");
+                    Ui.Line(ShortVersion(typeof(Launcher).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion));
                     return null;
                 case "-p" or "--project":
                     project = Value(args, ref i, arg);
@@ -140,6 +140,14 @@ internal static class Launcher
                         ?? "Development";
 
         return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox, noHistory, noConfirm);
+    }
+
+    /// <summary><c>0.3.0+13f61fd...</c> (40 hex digits of commit) as <c>0.3.0+13f61fd</c>.</summary>
+    internal static string ShortVersion(string? informational)
+    {
+        if (string.IsNullOrEmpty(informational)) return "unknown";
+        var plus = informational.IndexOf('+');
+        return plus < 0 || informational.Length <= plus + 8 ? informational : informational[..(plus + 8)];
     }
 
     private static string NormalizeEnvironment(string env) => env.ToLowerInvariant() switch
@@ -183,7 +191,7 @@ internal static class Launcher
                   --version               Show the version
 
             Inside the console:
-              db                          Your DbContext (when the app registers exactly one)
+              db                          Your DbContext (when the app registers exactly one; also under its own name)
               Get<T>()                    Resolve any registered service
               reload!                     Rebuild the app and start a fresh console
               exit                        Leave

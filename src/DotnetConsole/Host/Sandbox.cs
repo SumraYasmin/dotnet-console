@@ -55,6 +55,7 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
     private readonly List<Entry> _entries;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly ConditionalWeakTable<object, Entry> _joined = new();
+    private volatile bool _wroteDuringLine; // through any context on the sandbox's connection
     private bool _rolledBack;
 
     private Sandbox(List<Entry> entries) => _entries = entries;
@@ -233,8 +234,12 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
     private void RefuseEscapingWrite(object payload)
     {
         var command = TryProperty(payload, "Command") as DbCommand;
-        if (command?.Connection is { } connection && _entries.Any(x => ReferenceEquals(x.Connection, connection))) return;
         if (!ProductionGuard.IsWrite(payload)) return;
+        if (command?.Connection is { } connection && _entries.Any(x => ReferenceEquals(x.Connection, connection)))
+        {
+            _wroteDuringLine = true; // inside the sandbox: a failed line will undo it
+            return;
+        }
 
         var context = TryProperty(payload, "Context");
         var name = context?.GetType().Name ?? "A DbContext";
@@ -253,6 +258,7 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
     public void BeforeLine()
     {
         if (Broken) return;
+        _wroteDuringLine = false;
         foreach (var entry in _entries)
         {
             entry.SavedDuringLine = false;
@@ -281,16 +287,19 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
             return;
         }
 
+        var cleared = new List<string>();
+        var undone = false;
         foreach (var entry in _entries)
         {
             if (failed && entry.SupportsSavepoints)
             {
                 Try(() => Call(entry.Transaction, "RollbackToSavepoint", SavepointName));
+                undone |= _wroteDuringLine || entry.SavedDuringLine;
 
                 // SaveChanges worked earlier in the line, so EF now tracks rows the database no longer has.
                 if (entry.SavedDuringLine && Try(() => Call(Property(entry.Context, "ChangeTracker"), "Clear")))
                 {
-                    Ui.Info($"Sandbox: undid this line's database changes and cleared {entry.ContextName}'s tracked entities to match.");
+                    cleared.Add(entry.ContextName);
                 }
             }
             else if (entry.SupportsSavepoints)
@@ -300,6 +309,10 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
 
             entry.SavedDuringLine = false;
         }
+
+        if (cleared.Count > 0) Ui.Info($"Sandbox: undid this line's database changes and cleared {string.Join(", ", cleared)}'s tracked entities to match.");
+        else if (undone) Ui.Info("Sandbox: undid this line's database changes.");
+        _wroteDuringLine = false;
 
         if (error is not null && Chain(error).Any(e => e.Message.Contains("already in a transaction", StringComparison.OrdinalIgnoreCase)))
         {

@@ -96,7 +96,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             {
                 case "":
                     continue;
-                case "exit" or "quit" or "exit;" or "quit;":
+                case var command when IsExitCommand(command):
                     return 0;
                 case "reload" or "reload!":
                     return HostEntry.ReloadExitCode;
@@ -120,6 +120,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         var stopwatch = Stopwatch.StartNew();
         _running = new CancellationTokenSource();
         var failed = true;
+        var didNotRun = false; // a compile error: no time worth showing
         Exception? error = null;
         sandbox?.BeforeLine();
 
@@ -165,6 +166,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         }
         catch (CompilationErrorException ex)
         {
+            didNotRun = true;
             foreach (var diagnostic in ex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
             {
                 Ui.Error(FormatDiagnostic(diagnostic));
@@ -181,6 +183,9 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         }
         finally
         {
+            // A line that failed after running long (a SQL timeout, say) shows how long it took too.
+            if (failed && !didNotRun) Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
+
             guard?.AfterLine();
             _running.Dispose();
             _running = null;
@@ -212,6 +217,13 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             if (read.Status == LineStatus.EndOfInput) return buffer.Length == 0 ? null : Finish(buffer.ToString());
             var line = read.Text;
 
+            // `exit` on a line of its own always leaves, even in the middle of a statement.
+            if (buffer.Length > 0 && IsExitCommand(line) && !EndsInsideStringOrComment(buffer.ToString()))
+            {
+                Ui.Info($"Left without running the unfinished statement: {Shorten(buffer.ToString())}");
+                return (line.Trim(), false);
+            }
+
             // A blank line ends an unfinished submission, so the user can always get out of it.
             if (buffer.Length > 0 && line.Trim().Length == 0) return Finish(buffer.ToString());
 
@@ -232,13 +244,43 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         if (_editor is null)
         {
             Ui.Write(prompt, _promptColor);
-            var line = Console.ReadLine();
+            var line = Ui.ReadLineEchoed();
             return line is null ? new LineResult(LineStatus.EndOfInput, "") : new LineResult(LineStatus.Line, line);
         }
 
         var result = _editor.ReadLine(prompt, _promptColor);
         if (result.Status == LineStatus.Line) _editor.History.Add(result.Text);
         return result;
+    }
+
+    internal static bool IsExitCommand(string line) => line.Trim() is "exit" or "quit" or "exit;" or "quit;";
+
+    /// <summary>
+    /// Whether the text stops inside a string or <c>/* */</c> comment that goes on to the next line,
+    /// where a line reading <c>exit</c> is text, not a command.
+    /// </summary>
+    internal static bool EndsInsideStringOrComment(string code)
+    {
+        var tokens = SyntaxFactory.ParseTokens(code).ToList();
+        var end = tokens.LastOrDefault();
+        if (end.LeadingTrivia.Any(t => t.IsKind(SyntaxKind.MultiLineCommentTrivia) && !t.ToString().EndsWith("*/", StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        // An unterminated string runs to the end of the text, with an error on it.
+        var last = tokens.LastOrDefault(t => !t.IsKind(SyntaxKind.EndOfFileToken));
+        return last.Span.End >= code.TrimEnd().Length
+            && last.Kind() is SyntaxKind.StringLiteralToken or SyntaxKind.InterpolatedStringToken
+                or SyntaxKind.MultiLineRawStringLiteralToken or SyntaxKind.SingleLineRawStringLiteralToken
+                or SyntaxKind.Utf8StringLiteralToken or SyntaxKind.Utf8MultiLineRawStringLiteralToken
+            && last.ContainsDiagnostics;
+    }
+
+    private static string Shorten(string code)
+    {
+        var oneLine = string.Join(" ", code.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        return oneLine.Length <= 80 ? oneLine : oneLine[..77] + "...";
     }
 
     /// <summary>The text with a <c>;</c> added, if that alone makes it complete, error-free C#.</summary>
@@ -366,7 +408,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         if (variables.Count > 0)
         {
-            foreach (var (name, type) in variables) Ui.Info($"  {name,-16} {type.FullName}");
+            // `db` and the context's own name are the same object: one row, both names.
+            var rows = variables.GroupBy(v => v.Type)
+                .Select(g => (Names: string.Join(", ", g.Select(v => v.Name)), Type: g.Key))
+                .ToList();
+            var width = Math.Max(16, rows.Max(r => r.Names.Length) + 2);
+            foreach (var (names, type) in rows) Ui.Info($"  {names.PadRight(width)}{type.FullName}");
         }
         else
         {
@@ -392,7 +439,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private static void PrintHelp()
     {
         Ui.Line("""
-              db                     Your DbContext, when the app registers exactly one
+              db                     Your DbContext, when the app registers exactly one; also under its own name
               Get<T>()               Resolve a registered service, e.g. Get<IEmailSender>()
               Services               The app's IServiceProvider (one scope for the session)
               query.ToQueryString()  Show the SQL a LINQ query would run

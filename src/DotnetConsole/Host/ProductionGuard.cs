@@ -45,7 +45,7 @@ internal sealed class ProductionGuard : IObserver<DiagnosticListener>, IObserver
 
     public static ProductionGuard Start(Func<string?>? readAnswer = null)
     {
-        var guard = new ProductionGuard(readAnswer ?? Console.ReadLine);
+        var guard = new ProductionGuard(readAnswer ?? Ui.ReadLineEchoed);
         guard._subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(guard));
         return guard;
     }

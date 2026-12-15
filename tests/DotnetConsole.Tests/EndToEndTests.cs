@@ -35,7 +35,7 @@ public class EndToEndTests
         ]);
 
         Assert.True(result.ExitCode == 0, result.ToString());
-        Assert.Contains("db               SampleApp.Data.AppDbContext", result.Output);
+        Assert.Contains("db, appDbContext  SampleApp.Data.AppDbContext", result.Output);
         Assert.Contains("=> 2", result.Output);                                   // Count() and CountAsync()
         Assert.Contains("User { Id = 1, Email = \"ada@example.com\", Name = \"Ada\"", result.Output); // var without ;
         Assert.Contains("=> \"Hi, Test!\"", result.Output);                       // app service + config
@@ -434,6 +434,57 @@ public class EndToEndTests
         });
     }
 
+    [Fact]
+    public void Exit_leaves_even_in_the_middle_of_an_unfinished_statement()
+    {
+        var result = ConsoleRunner.Run(Net8App, ["db.Users.Count(", "Get<System.Text.StringBuilder>()", "exit", "Console.WriteLine(\"after exit\")"]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("Left without running the unfinished statement: db.Users.Count( Get<System.Text.StringBuilder>()", result.Output);
+        Assert.DoesNotContain("CS1026", result.Output);
+        Assert.DoesNotContain("\nafter exit", result.Output); // echoed as input, never run
+    }
+
+    [Fact]
+    public void Piped_input_is_echoed_one_line_per_prompt_and_ends_with_a_newline()
+    {
+        var result = ConsoleRunner.Run(Net8App, ["if (true)", "{", "    Console.WriteLine(\"inside\");", "}", "exit"]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("SampleApp(dev)> if (true)\n", result.Output.Replace("\r\n", "\n"));
+        Assert.Contains("..> {\n", result.Output.Replace("\r\n", "\n"));
+        Assert.EndsWith("SampleApp(dev)> exit\n", result.Output.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void Failed_lines_show_their_timing_and_the_banner_shows_aliases_on_one_row()
+    {
+        var result = ConsoleRunner.Run(Net8App, ["int.Parse(\"nope\")", "exit"]);
+
+        var lines = result.Output.Replace("\r\n", "\n").Split('\n');
+        var error = Array.FindIndex(lines, l => l.StartsWith("FormatException"));
+        Assert.True(error >= 0, result.ToString());
+        Assert.Matches(@"^\(\d+\.\dms\)$", lines[error + 1]);
+        Assert.Contains("  db, appDbContext  SampleApp.Data.AppDbContext", result.Output);
+    }
+
+    [Fact]
+    public void Sandbox_says_it_undid_a_failed_line_that_wrote_only_through_another_context()
+    {
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "Get<FactoryImporter>().Import(\"x\"); throw new Exception(\"after factory save\");",
+                "int.Parse(\"nope\")", // fails without writing: no undo message
+                "exit",
+            ], "--sandbox");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Equal(1, result.Output.Split("Sandbox: undid this line's database changes.").Length - 1);
+        });
+    }
+
     private static void WithDatabase(Action<string> test)
     {
         var database = Path.Combine(Path.GetTempPath(), $"dotnet-console-sandbox-{Guid.NewGuid():N}.db");
@@ -456,8 +507,7 @@ public class EndToEndTests
     private static List<string> ResultLines(string output) =>
         output.Split('\n')
             .Select(line => line.Trim())
-            .Select(line => line.Contains("=> ") ? line[line.IndexOf("=> ", StringComparison.Ordinal)..] : null)
-            .OfType<string>()
+            .Where(line => line.StartsWith("=> ", StringComparison.Ordinal)) // not echoed code with a lambda
             .ToList();
 
     [Fact]

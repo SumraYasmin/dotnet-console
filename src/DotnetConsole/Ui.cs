@@ -82,4 +82,16 @@ internal static class Ui
         ConsoleColor.Cyan => 96,
         _ => 97, // White
     };
+
+    /// <summary>
+    /// Reads a line. With piped input nothing echoes what was "typed", so write it after the
+    /// prompt ourselves: the transcript then reads like a session, one line per prompt, and ends
+    /// with a newline instead of a bare prompt.
+    /// </summary>
+    public static string? ReadLineEchoed()
+    {
+        var line = Console.ReadLine();
+        if (Console.IsInputRedirected) Console.Out.Write((line ?? "") + Environment.NewLine);
+        return line;
+    }
 }
