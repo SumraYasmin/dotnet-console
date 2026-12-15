@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Scripting;
 namespace DotnetConsole.Host;
 
 /// <summary>The read-eval-print loop: compiles each submission with Roslyn and keeps variables between them.</summary>
-internal sealed class Repl(AppSession session, string appName, string environment, Sandbox? sandbox = null)
+internal sealed class Repl(AppSession session, string appName, string environment, Sandbox? sandbox = null, ProductionGuard? guard = null)
 {
     private static readonly CSharpParseOptions ScriptParseOptions =
         CSharpParseOptions.Default.WithKind(SourceCodeKind.Script).WithLanguageVersion(LanguageVersion.Latest);
@@ -35,6 +35,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private CancellationTokenSource? _running;
     private LineEditor? _editor;   // null when input is piped: then lines are read plainly
     private string _pending = "";  // earlier lines of an unfinished submission, for completion
+    private ConsoleColor _promptColor = ConsoleColor.Cyan;  // red in Production
 
     public async Task<int> RunAsync()
     {
@@ -82,6 +83,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         }
 
         var prompt = $"{appName}({ShortEnvironment(environment)}{(sandbox is null ? "" : ", sandbox")})> ";
+        _promptColor = ProductionGuard.IsProduction(environment) && sandbox is null ? ConsoleColor.Red : ConsoleColor.Cyan;
         var continuation = new string(' ', prompt.Length - 4) + "..> ";
 
         while (true)
@@ -123,13 +125,15 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         try
         {
+            guard?.BeforeLine(code, _running.Token);
+
             var next = await _state!.ContinueWithAsync<object>(code, _options, catchException: _ => true, _running.Token);
             var value = next.ReturnValue;
 
             if (next.Exception is not null)
             {
                 error = next.Exception;
-                Ui.Error(Printer.Describe(next.Exception));
+                ReportError(next.Exception);
                 return;
             }
 
@@ -166,17 +170,18 @@ internal sealed class Repl(AppSession session, string appName, string environmen
                 Ui.Error(FormatDiagnostic(diagnostic));
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex) when (Declined(ex) is null)
         {
             Ui.Error("Cancelled.");
         }
         catch (Exception ex)
         {
             error = ex;
-            Ui.Error(Printer.Describe(ex));
+            ReportError(ex);
         }
         finally
         {
+            guard?.AfterLine();
             _running.Dispose();
             _running = null;
 
@@ -226,12 +231,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     {
         if (_editor is null)
         {
-            Ui.Write(prompt, ConsoleColor.Cyan);
+            Ui.Write(prompt, _promptColor);
             var line = Console.ReadLine();
             return line is null ? new LineResult(LineStatus.EndOfInput, "") : new LineResult(LineStatus.Line, line);
         }
 
-        var result = _editor.ReadLine(prompt, ConsoleColor.Cyan);
+        var result = _editor.ReadLine(prompt, _promptColor);
         if (result.Status == LineStatus.Line) _editor.History.Add(result.Text);
         return result;
     }
@@ -368,7 +373,13 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             Ui.Info("  No DbContext registered; use Get<T>() for services.");
         }
 
-        if (environment == "Production") Ui.Line("  You are connected to PRODUCTION. Be careful.", ConsoleColor.Red);
+        if (ProductionGuard.IsProduction(environment))
+        {
+            Ui.Line("  PRODUCTION: this console uses the app's production settings and database.", ConsoleColor.Red);
+            if (sandbox is not null) Ui.Line("  Sandbox is on: database changes are rolled back when you leave.", ConsoleColor.Red);
+            else if (guard is not null) Ui.Line("  You'll be asked before anything is written to the database through EF Core.", ConsoleColor.Red);
+            else Ui.Line("  --no-confirm: writes are NOT confirmed. Be careful.", ConsoleColor.Red);
+        }
 
         if (sandbox is not null)
         {
@@ -399,6 +410,30 @@ internal sealed class Repl(AppSession session, string appName, string environmen
             """);
     }
 
+    private static void ReportError(Exception ex)
+    {
+        if (Declined(ex) is { } declined)
+        {
+            Ui.Error(declined.Message);
+            if (declined.FromSaveChanges) Ui.Info("The changes are still tracked in memory; db.ChangeTracker.Clear() drops them.");
+            return;
+        }
+
+        Ui.Error(Printer.Describe(ex));
+    }
+
+    /// <summary>A declined write, which may come back wrapped by EF Core or by the app's own code.</summary>
+    private static WriteDeclinedException? Declined(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is WriteDeclinedException declined) return declined;
+            if (e is AggregateException { InnerExceptions.Count: > 0 } aggregate && aggregate.InnerExceptions.Select(Declined).FirstOrDefault(d => d is not null) is { } inner) return inner;
+        }
+
+        return null;
+    }
+
     private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
         // Ctrl+C while something runs cancels it. At the prompt the line editor reads Ctrl+C as a
@@ -419,7 +454,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private static string ShortEnvironment(string env) => env switch
     {
         "Development" => "dev",
-        "Production" => "prod",
+        _ when ProductionGuard.IsProduction(env) => "prod",
         _ => env.ToLowerInvariant(),
     };
 }

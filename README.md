@@ -105,11 +105,12 @@ app). Your app must target .NET 7, 8, 9 or 10 and use the Generic Host (`WebAppl
 
 ```bash
 dotnet console                 # Development
-dotnet console production      # or: -e Production
+dotnet console production      # or: -e Production; asks before each database write
 dotnet console -p src/Api      # pick the project when it can't guess
 dotnet console --no-build      # skip the build
 dotnet console --sandbox       # roll back every database change on exit
 dotnet console --no-history    # don't save typed lines
+dotnet console production --no-confirm  # don't ask before writes (be careful)
 ```
 
 It finds the project the way you would: a `.csproj` in the current folder (or a parent folder).
@@ -148,6 +149,46 @@ strings, tokens or customer data in a query.
 - To stop saving, start with `dotnet console --no-history`, or set `DOTNET_CONSOLE_NO_HISTORY=1`
   in your shell profile to turn it off for good. Up-arrow still works within the session.
 - To clear it, delete the folder.
+
+## Production
+
+`dotnet console production` boots the app with its production settings, so it reaches the
+production database. The console makes that hard to miss and asks before a line writes anything:
+
+```
+SampleApp(prod)> var user = db.Users.First(u => u.Email == "ada@example.com"); user.Name = "Ada L"; db.SaveChanges()
+Production: save to the database through AppDbContext? 0 added, 1 changed, 0 deleted.
+Type yes to go ahead: yes
+=> 1
+SampleApp(prod)> db.Posts.Where(p => !p.Published).ExecuteDelete()
+Production: run this SQL?
+  DELETE FROM "Posts" AS "p"
+  WHERE NOT ("p"."Published")
+Type yes to go ahead: no
+Not written: you didn't answer yes.
+```
+
+- **Reads never ask.** Queries, `Count()`, `ToList()` and `FromSql` reads run as usual.
+- **Writes ask once per line:** `SaveChanges` (with what it will add, change and delete),
+  `ExecuteUpdate`, `ExecuteDelete`, `ExecuteSql`, migrations, and other SQL that writes or changes
+  the schema. One `yes` covers the rest of that line, so a loop that saves 100 times asks once.
+- **Anything but `yes` (or `y`) stops the write.** The line fails at that point and the
+  database is unchanged. Changes you made to entities are still tracked in memory;
+  `db.ChangeTracker.Clear()` drops them.
+- **Every DbContext in the app is covered**, including ones your services or a new DI scope
+  create, because the console listens to EF Core's own events.
+- **Background writes are stopped.** A task a line left running that writes after the line has
+  finished is declined with a message, since nobody can be asked at the prompt. `await` it instead.
+- **If the console can't attach to EF Core's events, it doesn't start** in Production, rather than
+  promise questions that never come. `--sandbox` or `--no-confirm` still work.
+- **It covers EF Core only.** Code that writes through Dapper, plain ADO.NET, an HTTP API or a
+  queue isn't asked about. Neither is a database function that writes when called from a
+  `SELECT` through `FromSql`, since the SQL looks like a read.
+- **Ctrl+C at the question, then Enter**, cancels the write.
+- **The prompt turns red** and the banner says PRODUCTION, so you can tell the window apart.
+- `--sandbox` in Production doesn't ask, since everything is rolled back anyway.
+  `--no-confirm` turns the questions off.
+- **Only the environment named `Production` is guarded.** Others, such as `Staging`, aren't.
 
 ## Sandbox
 
@@ -250,14 +291,14 @@ What is and isn't covered today, so you know what to expect:
 - **Your `Program.cs` runs up to `builder.Build()`.** Code before that line runs, for example
   reading configuration from Azure Key Vault. Code after it (migrations, seeding, `app.Run()`)
   doesn't.
-- **Sandbox mode** has its own limits; see [Sandbox](#sandbox).
+- **Sandbox mode** and **Production questions** have their own limits; see [Sandbox](#sandbox)
+  and [Production](#production).
 
 Found something that isn't listed? Please
 [open an issue](https://github.com/SumraYasmin/dotnet-console/issues) with the full output.
 
 ## Roadmap
 
-- Production safety: confirm before `SaveChanges` when started with `production`
 - Tables for lists of entities
 - More app setups: `AddDbContextFactory`, DbContexts in other projects, `Startup.cs` apps
 - A startup script per project (like `.irbrc`)

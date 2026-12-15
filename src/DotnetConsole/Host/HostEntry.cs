@@ -13,10 +13,12 @@ internal static class HostEntry
     {
         string? assemblyPath = null;
         var sandboxRequested = false;
+        var noConfirm = false;
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--assembly" && i + 1 < args.Length) assemblyPath = args[++i];
             else if (args[i] == "--sandbox") sandboxRequested = true;
+            else if (args[i] == "--no-confirm") noConfirm = true;
         }
 
         if (assemblyPath is null)
@@ -64,9 +66,22 @@ internal static class HostEntry
                 }
             }
 
+            // In a sandbox nothing is kept, so there is nothing to confirm.
+            using var guard = ProductionGuard.IsProduction(environment) && sandbox is null && !noConfirm
+                ? ProductionGuard.Start()
+                : null;
+
+            // A guard that can't see EF Core would promise questions that never come: refuse instead.
+            if (guard is not null && !guard.AttachTo(session))
+            {
+                Ui.Error("Production: could not attach to EF Core's events, so writes could not be confirmed.");
+                Ui.Error("Start with --sandbox to roll everything back, or --no-confirm to go ahead without questions.");
+                return 1;
+            }
+
             try
             {
-                var repl = new Repl(session, appName, environment, sandbox);
+                var repl = new Repl(session, appName, environment, sandbox, guard);
                 return await repl.RunAsync();
             }
             finally
