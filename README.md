@@ -175,8 +175,8 @@ Not written: you didn't answer yes.
 - **Anything but `yes` (or `y`) stops the write.** The line fails at that point and the
   database is unchanged. Changes you made to entities are still tracked in memory;
   `db.ChangeTracker.Clear()` drops them.
-- **Every DbContext in the app is covered**, including ones your services or a new DI scope
-  create, because the console listens to EF Core's own events.
+- **The questions cover every DbContext in the app**, including ones your services or a new DI
+  scope create, because the console listens to EF Core's own events.
 - **Background writes are stopped.** A task a line left running that writes after the line has
   finished is declined with a message, since nobody can be asked at the prompt. `await` it instead.
 - **If the console can't attach to EF Core's events, it doesn't start** in Production, rather than
@@ -193,7 +193,9 @@ Not written: you didn't answer yes.
 ## Sandbox
 
 `dotnet console --sandbox` works like `rails console --sandbox`. Every registered DbContext runs
-in one database transaction, and that transaction is rolled back when you leave. Change anything,
+in one database transaction, and that transaction is rolled back when you leave. Contexts the app
+makes later, through `IDbContextFactory`, a new DI scope or `new`, join that same transaction,
+so services that make their own context are rolled back too. Change anything,
 look at the result, walk away:
 
 ```
@@ -213,8 +215,12 @@ Sandbox: rolled back all database changes.
 - **If the console is killed**, the database discards the uncommitted transaction on its own.
 - **It only covers the database.** Emails, API calls, files and queue messages your code sends
   really happen.
-- **Code that opens its own connection isn't covered**, for example through `IDbContextFactory`
-  or a new DI scope. Services from `Get<T>()` share the console's DbContext, so they are covered.
+- **A context that can't join the transaction can't write.** For example, a DbContext type the
+  app didn't register, one on another database (a tenant's, a read replica), or one built on a
+  connection that was already open. It still reads its own database, but its writes are refused
+  with a message, so nothing is saved for real by surprise.
+- **Code that writes outside EF Core isn't covered**: Dapper or plain ADO.NET on a connection
+  of its own.
 - **Code that starts its own transaction fails** with "already in a transaction": EF Core can't
   nest transactions. Run that code without `--sandbox`.
 - **Rows you change stay locked until you leave**, so don't keep a sandbox open for long against

@@ -81,6 +81,16 @@ public class ProductionGuardTests
     public void Save_question_without_counts_when_they_cant_be_read() =>
         Assert.Equal("Production: save to the database through Object?", ProductionGuard.SaveQuestion(new SavePayload(new object())));
 
+    [Theory]
+    [InlineData("Data Source=a.db", "Data Source=a.db", true)]
+    [InlineData("Server=x;Database=Shop;User Id=sa", "server=x; database=Shop; user id=sa", true)]
+    [InlineData("Server=x;Database=Shop", "Database=Shop;Server=x", true)]
+    [InlineData("Server=x;Database=Shop", "Server=x;Database=Tenant1", false)]
+    [InlineData("Data Source=a.db", "Data Source=b.db", false)]
+    [InlineData(null, "Data Source=a.db", false)]
+    public void Sandbox_matches_contexts_on_the_same_database(string? a, string? b, bool same) =>
+        Assert.Equal(same, Sandbox.SameDatabase(a, b));
+
     private const string SaveEvent = "Microsoft.EntityFrameworkCore.Update.SaveChangesStarting";
     private const string CommandEvent = "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuting";
 

@@ -383,7 +383,8 @@ internal sealed class Repl(AppSession session, string appName, string environmen
 
         if (sandbox is not null)
         {
-            Ui.Line($"  Sandbox: changes through {string.Join(", ", sandbox.ContextNames)} are rolled back when you leave.", ConsoleColor.Yellow);
+            Ui.Line($"  Sandbox: changes through {string.Join(", ", sandbox.ContextNames)} are rolled back when you leave,", ConsoleColor.Yellow);
+            Ui.Line("  including contexts the app makes later (IDbContextFactory, new scopes).", ConsoleColor.Yellow);
             Ui.Info("  Emails, API calls, files and queue messages your code sends still really happen.");
         }
     }

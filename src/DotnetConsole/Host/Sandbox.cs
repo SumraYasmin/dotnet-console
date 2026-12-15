@@ -1,6 +1,8 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace DotnetConsole.Host;
 
@@ -16,15 +18,28 @@ namespace DotnetConsole.Host;
 /// The sandbox must never end silently: after every line it checks that its transaction is
 /// still the active one, and if code committed or rolled it back, the console stops.
 ///
+/// Contexts the app makes later (through IDbContextFactory, a new DI scope, or <c>new</c>) join
+/// the same connection and transaction as soon as EF Core initializes them, so their writes are
+/// rolled back too. A context that can't join may still read, but its writes are refused: nothing
+/// is ever saved for real without the user knowing.
+///
 /// Everything goes through reflection: the tool has no compile-time reference to EF Core, so it
 /// works with whichever EF Core version the app uses.
 /// </summary>
-internal sealed class Sandbox
+internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>
 {
     private const string SavepointName = "dotnet_console_line";
+    private const string ContextInitialized = "Microsoft.EntityFrameworkCore.Infrastructure.ContextInitialized";
+    private const string CommandExecuting = "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuting";
 
     public sealed class Entry(string contextName, object context, object database, object transaction, DbTransaction? ownedTransaction)
     {
+        /// <summary>The connection and transaction that other contexts of this type join.</summary>
+        public DbConnection? Connection { get; set; }
+        /// <summary>As configured (opening a connection can strip its password), to match other contexts against.</summary>
+        public string? ConnectionString { get; set; }
+        public DbTransaction? DbTransaction { get; set; }
+
         public string ContextName { get; } = contextName;
         public object Context { get; } = context;
         public object Database { get; } = database;
@@ -38,6 +53,8 @@ internal sealed class Sandbox
     }
 
     private readonly List<Entry> _entries;
+    private readonly List<IDisposable> _subscriptions = [];
+    private readonly ConditionalWeakTable<object, Entry> _joined = new();
     private bool _rolledBack;
 
     private Sandbox(List<Entry> entries) => _entries = entries;
@@ -72,6 +89,7 @@ internal sealed class Sandbox
                         "Nothing was started. Run without --sandbox.");
                 }
 
+                var configured = ConnectionStringOf(database);
                 var (transaction, owned) = BeginSqliteDeferred(database) ?? (Call(database, "BeginTransaction"), null);
                 var entry = new Entry(type.Name, context, database, transaction, owned)
                 {
@@ -79,6 +97,11 @@ internal sealed class Sandbox
                 };
                 ListenForSaves(entry);
                 entries.Add(entry);
+
+                var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions");
+                entry.Connection = extensions is null ? null : Static(extensions, "GetDbConnection", database) as DbConnection;
+                entry.DbTransaction = owned ?? DbTransactionOf(transaction);
+                entry.ConnectionString = configured;
             }
         }
         catch (BootException)
@@ -92,8 +115,139 @@ internal sealed class Sandbox
             throw new BootException(Explain(ex));
         }
 
-        return new Sandbox(entries);
+        var sandbox = new Sandbox(entries);
+        foreach (var entry in entries) sandbox._joined.AddOrUpdate(entry.Context, entry);
+        sandbox._subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(sandbox));
+        return sandbox;
     }
+
+    private static string? ConnectionStringOf(object database)
+    {
+        try
+        {
+            var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions");
+            return extensions is null ? null : Static(extensions, "GetConnectionString", database) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether two connection strings name the same database: equal, or equal key by key once
+    /// parsed (so key case and order don't matter). Unknown counts as different.
+    /// </summary>
+    internal static bool SameDatabase(string? a, string? b)
+    {
+        if (a is null || b is null) return false;
+        if (a == b) return true;
+        try
+        {
+            static string Normal(string value)
+            {
+                var builder = new DbConnectionStringBuilder { ConnectionString = value };
+                return string.Join(";", builder.Keys.Cast<string>()
+                    .Select(k => k.ToLowerInvariant() + "=" + builder[k])
+                    .Order(StringComparer.Ordinal));
+            }
+
+            return Normal(a) == Normal(b);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static DbTransaction? DbTransactionOf(object transaction)
+    {
+        try
+        {
+            var extensions = FindType("Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions");
+            return extensions is null ? null : Static(extensions, "GetDbTransaction", transaction) as DbTransaction;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // --- contexts made after the sandbox started ---
+
+    void IObserver<DiagnosticListener>.OnNext(DiagnosticListener listener)
+    {
+        if (listener.Name != "Microsoft.EntityFrameworkCore") return;
+        lock (_subscriptions)
+        {
+            _subscriptions.Add(listener.Subscribe(this, (name, _, _) => name is ContextInitialized or CommandExecuting));
+        }
+    }
+
+    void IObserver<KeyValuePair<string, object?>>.OnNext(KeyValuePair<string, object?> e)
+    {
+        if (_rolledBack || e.Value is null) return;
+        if (e.Key == ContextInitialized) Join(TryProperty(e.Value, "Context"));
+        else if (e.Key == CommandExecuting) RefuseEscapingWrite(e.Value);
+    }
+
+    /// <summary>Points a new context at the sandbox's connection and transaction, before it opens its own.</summary>
+    private void Join(object? context)
+    {
+        if (context is null || _joined.TryGetValue(context, out _)) return;
+
+        var entry = _entries.FirstOrDefault(x => x.Context.GetType() == context.GetType());
+        if (entry?.Connection is null || entry.DbTransaction is null) return; // can't join: its writes are refused
+
+        try
+        {
+            var database = Property(context, "Database");
+
+            // Same type, other database (a tenant's, a read replica): joining would quietly point it
+            // at the sandbox's database. Leave it on its own, so it reads its own data; writes are refused.
+            if (!SameDatabase(ConnectionStringOf(database), entry.ConnectionString)) return;
+
+            var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions")!;
+            if (extensions.GetMethods().Any(m => m.Name == "SetDbConnection" && m.GetParameters().Length == 3))
+            {
+                Static(extensions, "SetDbConnection", database, entry.Connection, false); // the sandbox keeps the connection
+            }
+            else
+            {
+                Static(extensions, "SetDbConnection", database, entry.Connection);
+            }
+
+            Static(extensions, "UseTransaction", database, entry.DbTransaction);
+            _joined.AddOrUpdate(context, entry);
+        }
+        catch
+        {
+            // Left out: RefuseEscapingWrite stops its writes.
+        }
+    }
+
+    /// <summary>
+    /// A write on a connection outside the sandbox would be saved for real: stop it. Reads go
+    /// ahead, so a context that couldn't join can still be looked at.
+    /// </summary>
+    private void RefuseEscapingWrite(object payload)
+    {
+        var command = TryProperty(payload, "Command") as DbCommand;
+        if (command?.Connection is { } connection && _entries.Any(x => ReferenceEquals(x.Connection, connection))) return;
+        if (!ProductionGuard.IsWrite(payload)) return;
+
+        var context = TryProperty(payload, "Context");
+        var name = context?.GetType().Name ?? "A DbContext";
+        throw new WriteDeclinedException(
+            $"Not written: {name} has its own database connection, outside the sandbox, so this write would be saved for real. " +
+            "Sandbox covers contexts of the types it started with, on the same database; run this without --sandbox to really save it.",
+            fromSaveChanges: false);
+    }
+
+    void IObserver<DiagnosticListener>.OnError(Exception error) { }
+    void IObserver<DiagnosticListener>.OnCompleted() { }
+    void IObserver<KeyValuePair<string, object?>>.OnError(Exception error) { }
+    void IObserver<KeyValuePair<string, object?>>.OnCompleted() { }
 
     /// <summary>Marks the database state before a line runs.</summary>
     public void BeforeLine()
@@ -114,7 +268,10 @@ internal sealed class Sandbox
     {
         if (Broken) return;
 
-        var ended = _entries.Where(e => !ReferenceEquals(TryProperty(e.Database, "CurrentTransaction"), e.Transaction)).ToList();
+        // Also through another context that joined: then the console's own CurrentTransaction is
+        // unchanged, but the DbTransaction underneath has lost its connection.
+        var ended = _entries.Where(e => !ReferenceEquals(TryProperty(e.Database, "CurrentTransaction"), e.Transaction)
+                                        || e.DbTransaction is { Connection: null }).ToList();
         if (ended.Count > 0)
         {
             Broken = true;
@@ -154,6 +311,12 @@ internal sealed class Sandbox
     {
         if (_rolledBack) return;
         _rolledBack = true;
+
+        lock (_subscriptions)
+        {
+            foreach (var subscription in _subscriptions) subscription.Dispose();
+            _subscriptions.Clear();
+        }
 
         Exception? failure = null;
         foreach (var entry in _entries)

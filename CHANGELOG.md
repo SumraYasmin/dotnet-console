@@ -17,6 +17,12 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
 
 ### Fixed
 
+- **`--sandbox` now covers contexts the app makes itself.** A DbContext from `IDbContextFactory`,
+  a new DI scope or `new` used to get its own connection outside the sandbox's transaction, so
+  its writes were really saved; touching a row the sandbox had changed could also hang until a
+  timeout. Such contexts now join the sandbox's connection and transaction when they use the same
+  database. A context that can't join (another type, or another database such as a tenant's)
+  still reads its own database, but its writes are refused.
 - `dotnet console -p path/to/app` now builds the app with the SDK the app's own `global.json`
   asks for. Before, it used the one for the folder you ran it from, so a .NET 10 app failed to
   build when run from a folder pinned to the .NET 8 SDK.

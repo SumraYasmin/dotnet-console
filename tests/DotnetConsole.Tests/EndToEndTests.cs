@@ -223,6 +223,104 @@ public class EndToEndTests
     }
 
     [Fact]
+    public void Sandbox_covers_contexts_made_by_a_factory_a_new_scope_or_new()
+    {
+        // Regression: a context from IDbContextFactory had its own connection, so its writes were really saved.
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "Get<FactoryImporter>().Import(\"factory\")",
+                "var scope = Get<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>().CreateScope(); var other = (ShopDb)scope.ServiceProvider.GetService(typeof(ShopDb))!; other.Items.Add(new Item { Name = \"scope\" }); other.SaveChanges()",
+                "using (var made = new ShopDb((DbContextOptions<ShopDb>)Get(typeof(DbContextOptions<ShopDb>)))) { made.Items.Add(new Item { Name = \"new\" }); made.SaveChanges(); }",
+                "Get<FactoryImporter>().Import(\"failed\"); throw new Exception(\"after the factory saved\");",
+                "string.Join(\",\", db.Items.OrderBy(i => i.Id).Select(i => i.Name))",
+                "exit",
+            ], "--sandbox");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Contains("including contexts the app makes later", result.Output);
+            Assert.Contains("=> \"factory,scope,new\"", result.Output); // all in one transaction; the failed line undid its own
+            Assert.Contains("Sandbox: rolled back all database changes.", result.Output);
+
+            var after = ConsoleRunner.RunOnDatabase(database, SandboxApp, ["db.Items.Count()", "exit"], "--no-build");
+            Assert.Equal(["=> 0"], ResultLines(after.Output));
+        });
+    }
+
+    [Fact]
+    public void Sandbox_refuses_writes_from_a_context_it_cannot_join()
+    {
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "var cs = db.Database.GetConnectionString();",
+                "class Other(string cs) : DbContext { protected override void OnConfiguring(DbContextOptionsBuilder o) => o.UseSqlite(cs); public DbSet<Item> Items => Set<Item>(); }",
+                "var outside = new Other(cs!);",
+                "outside.Items.Count()",
+                "outside.Items.Add(new Item { Name = \"escaped\" }); outside.SaveChanges()",
+                "outside.Database.ExecuteSqlRaw(\"INSERT INTO Items (Name) VALUES ('raw')\")",
+                "exit",
+            ], "--sandbox");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Equal(["=> 0"], ResultLines(result.Output)); // reads still work
+            Assert.Equal(2, result.Output.Split("Not written: Other has its own database connection, outside the sandbox").Length - 1);
+
+            var after = ConsoleRunner.RunOnDatabase(database, SandboxApp, ["db.Items.Count()", "exit"], "--no-build");
+            Assert.Equal(["=> 0"], ResultLines(after.Output));
+        });
+    }
+
+    [Fact]
+    public void Sandbox_leaves_a_context_on_another_database_alone_and_refuses_its_writes()
+    {
+        // Same context type, a tenant's database: it must read its own data, not the sandbox's.
+        WithDatabase(database =>
+        {
+            var tenant = database + ".tenant.db";
+            var open = $"var t = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseSqlite(\"Data Source={tenant.Replace("\\", "\\\\")}\").Options);";
+            var setup = ConsoleRunner.RunOnDatabase(database, SandboxApp, [open, "t.Database.EnsureCreated(); t.Items.Add(new Item { Name = \"tenant row\" }); t.SaveChanges()", "exit"], "--no-build");
+            Assert.True(setup.ExitCode == 0, setup.ToString());
+
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "db.Items.Add(new Item { Name = \"main row\" }); db.SaveChanges()",
+                open,
+                "string.Join(\",\", t.Items.Select(i => i.Name))",
+                "t.Items.Add(new Item { Name = \"tenant write\" }); t.SaveChanges()",
+                "exit",
+            ], "--no-build", "--sandbox");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Contains("=> \"tenant row\"", result.Output);
+            Assert.DoesNotContain("main row,", result.Output);
+            Assert.Contains("Not written: ShopDb has its own database connection, outside the sandbox", result.Output);
+        });
+    }
+
+    [Fact]
+    public void Sandbox_stops_when_a_factory_context_commits_the_shared_transaction()
+    {
+        WithDatabase(database =>
+        {
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "using (var c = Get<IDbContextFactory<ShopDb>>().CreateDbContext()) { c.Items.Count(); c.Database.CommitTransaction(); }",
+                "db.Items.Add(new Item { Name = \"never\" }); db.SaveChanges()",
+                "exit",
+            ], "--sandbox");
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains("Sandbox ended: code in this line committed or rolled back the sandbox transaction of ShopDb.", result.Output);
+
+            var after = ConsoleRunner.RunOnDatabase(database, SandboxApp, ["db.Items.Count()", "exit"], "--no-build");
+            Assert.Equal(["=> 0"], ResultLines(after.Output));
+        });
+    }
+
+    [Fact]
     public void Sandbox_refuses_a_retrying_execution_strategy_up_front()
     {
         var result = ConsoleRunner.Run(SandboxApp, ["exit"], "production", "--sandbox");
