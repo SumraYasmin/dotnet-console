@@ -3,7 +3,7 @@
 [![CI](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml/badge.svg)](https://github.com/SumraYasmin/dotnet-console/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/dotnet-console.svg)](https://www.nuget.org/packages/dotnet-console)
 
-> **Early version (0.x).** It works on real apps (.NET 7 and 8), but options and output may still
+> **Early version (0.x).** It works on real apps (.NET 7 to 10), but options and output may still
 > change between versions. Bug reports with the full output are very welcome.
 
 A Rails-console-style prompt for .NET apps. Run it in your project and you get a C# prompt
@@ -18,7 +18,7 @@ dotnet console for SampleApp (Development). Type `help` for help, `exit` to leav
   db, appDbContext  SampleApp.Data.AppDbContext
 
 SampleApp(dev)> db.Users.Where(u => u.Name.StartsWith("L")).ToList()
-=> [User { Id = 2, Email = "linus@example.com", Name = "Linus", Posts = [0 items] }]
+=> [User { Id = 2, Email = "linus@example.com", Name = "Linus", Posts = [] }]
 
 SampleApp(dev)> var grace = new User { Email = "grace@example.com", Name = "Grace" };
 SampleApp(dev)> db.Users.Add(grace); db.SaveChanges()
@@ -134,6 +134,17 @@ At the prompt:
 | `Ctrl+C` | Drop the current line (while a query runs: cancel it) |
 | `reload!` | Rebuild the app and start a fresh console |
 | `exit` or Ctrl+D | Leave |
+
+How results look:
+
+- Objects show their properties: `User { Id = 1, Name = "Ada", Bio = null }`. Anonymous objects
+  and records print the same way, without the name: `{ Id = 1, Done = false }`.
+- A related object one level down shows only its type (`Customer {...}`), so printing an entity
+  never loads half the database. Anonymous objects and records inside a result are shown in full.
+- Lists inside an object show their items when they're short plain values (`Tags = ["a", "b"]`),
+  otherwise a count (`Posts = [3 items]`). A query inside an object is never run (`[...]`).
+- Text with line breaks, like the SQL from `ToQueryString()`, prints as its lines in a `"""` block.
+- A type with its own `ToString()` (or a record with its own `PrintMembers`) prints that instead.
 
 All your project's namespaces, plus `System.Linq` and `Microsoft.EntityFrameworkCore`, are
 imported, so `User` works instead of `MyApp.Models.User`. The SQL EF runs shows up the same
