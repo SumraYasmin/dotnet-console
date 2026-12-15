@@ -435,6 +435,23 @@ public class EndToEndTests
     }
 
     [Fact]
+    public void Projections_print_quoted_values_nested_lists_and_sql_as_lines()
+    {
+        var result = ConsoleRunner.Run(Net8App,
+        [
+            "db.Database.EnsureCreated()",
+            "db.Users.OrderBy(u => u.Id).Select(u => new { u.Name, Bio = (string)null, Titles = u.Posts.Select(p => p.Title).ToList() }).First()",
+            "db.Users.Where(u => u.Id > 1).ToQueryString()",
+            "exit",
+        ]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Matches(@"=> \{ Name = ""[^""]+"", Bio = null, Titles = \[(""[^""]*""(, )?)*\] \}", result.Output);
+        Assert.DoesNotContain("List`1", result.Output);
+        Assert.Matches(@"=> """"""\r?\n   SELECT .*\r?\n   FROM ""Users""", result.Output);
+    }
+
+    [Fact]
     public void Exit_leaves_even_in_the_middle_of_an_unfinished_statement()
     {
         var result = ConsoleRunner.Run(Net8App, ["db.Users.Count(", "Get<System.Text.StringBuilder>()", "exit", "Console.WriteLine(\"after exit\")"]);

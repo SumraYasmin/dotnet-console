@@ -31,12 +31,22 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
 - Lines that fail show how long they took, like lines that work, so a slow timeout is visible.
 - The banner lists each DbContext once, with all its names (`db, appDbContext`), in one column.
 - `--version` shows a short commit id.
+- **Anonymous objects and records print like entities.** Strings are quoted, `bool` is
+  `true`/`false`, and `null` is shown as `null` rather than nothing, so it differs from `""`.
+  Before, they used the compiler's `ToString()`. A record with its own `PrintMembers` (for example,
+  to hide a password) still prints its own text.
+- **Lists inside a result show their items** when they're short plain values (`Tags = ["a", "b"]`).
+  Before, a list inside an anonymous object printed as `` System.Collections.Generic.List`1[System.String] ``.
+  Longer lists, and lists of objects, show a count, as before.
 - `dotnet console -p path/to/app` now builds the app with the SDK the app's own `global.json`
   asks for. Before, it used the one for the folder you ran it from, so a .NET 10 app failed to
   build when run from a folder pinned to the .NET 8 SDK.
 
 ### Changed
 
+- **Text with line breaks prints as lines.** A string like the SQL from `ToQueryString()` is shown
+  in a `"""` raw-string block instead of one line full of `\n`. A script reading the output gets
+  `=> """` on the result line, with the text on the lines after it.
 - **Piped input is echoed.** With input from a pipe or file, each line is printed after its
   prompt, so the output reads like a session: one line per prompt, ending with a newline. Scripts
   that read the output should look for lines starting with `=> ` for results.
