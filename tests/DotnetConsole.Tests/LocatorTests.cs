@@ -122,4 +122,12 @@ public sealed class LocatorTests : IDisposable
         Assert.Equal("0", psi.Environment["MSBUILDUSESERVER"]); // harmless ones stay
         Assert.Equal("/usr/bin", psi.Environment["PATH"]);
     }
+
+    [Theory]
+    [InlineData("0.3.0-preview.2+805bae5eb9b8deef65e4a9797f00360afaf97f5d", "0.3.0-preview.2+805bae5")]
+    [InlineData("0.3.0+13f61fd", "0.3.0+13f61fd")]
+    [InlineData("0.3.0", "0.3.0")]
+    [InlineData(null, "unknown")]
+    public void Version_shows_a_short_commit_id(string? informational, string expected) =>
+        Assert.Equal(expected, Launcher.ShortVersion(informational));
 }

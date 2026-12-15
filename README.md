@@ -15,7 +15,7 @@ $ dotnet console
 Building SampleApp...
 Loading SampleApp (Development)...
 dotnet console for SampleApp (Development). Type `help` for help, `exit` to leave.
-  db               SampleApp.Data.AppDbContext
+  db, appDbContext  SampleApp.Data.AppDbContext
 
 SampleApp(dev)> db.Users.Where(u => u.Name.StartsWith("L")).ToList()
 => [User { Id = 2, Email = "linus@example.com", Name = "Linus", Posts = [0 items] }]
@@ -246,8 +246,16 @@ Sandbox: rolled back all database changes.
    Roslyn your app already ships (for example through `Microsoft.EntityFrameworkCore.Design`).
    Everything else is shared, so the prompt sees your app's real types and objects.
 
-Code that runs **after** `builder.Build()` in `Program.cs` (migrations, seeding, `app.Map...`)
-does not run in the console.
+What runs and what doesn't:
+
+| Runs | Doesn't run |
+|---|---|
+| `Main` up to the host's `Build()`, e.g. `DotNetEnv.Env.Load()`, Key Vault configuration | Code after `Build()`: migrations, seeding, `app.Map...`, `app.Run()` |
+| Service registration: `builder.Services...`, or `Startup.ConfigureServices` | `Startup.Configure` (the middleware pipeline) |
+| Constructors of services you ask for with `Get<T>()` | Hosted and background services (`IHostedService`, `BackgroundService`) |
+
+So settings and secrets your app loads before `Build()` are there in the console, and startup
+jobs (say, rebuilding a search index on start) are not.
 
 ## Developing
 
@@ -292,11 +300,12 @@ What is and isn't covered today, so you know what to expect:
 - **App setups:**
   - `db` is set only when the app registers exactly one DbContext. With several, each one is
     available under its own name.
-  - Apps using `AddDbContextFactory`, a DbContext in a separate class-library project, and
-    older `Startup.cs` apps haven't been tested yet.
-- **Your `Program.cs` runs up to `builder.Build()`.** Code before that line runs, for example
-  reading configuration from Azure Key Vault. Code after it (migrations, seeding, `app.Run()`)
-  doesn't.
+  - A DbContext in a separate class-library project hasn't been tested yet. `Startup.cs` apps
+    and `AddDbContextFactory` have been tried on a real app.
+- **Your app's startup runs up to the host's `Build()`.** Code before that line runs, for example
+  loading `.env` or reading configuration from Azure Key Vault. Code after it (migrations,
+  seeding, `app.Run()`), `Startup.Configure` and hosted services don't. See
+  [How it works](#how-it-works).
 - **Sandbox mode** and **Production questions** have their own limits; see [Sandbox](#sandbox)
   and [Production](#production).
 

@@ -23,9 +23,26 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
   timeout. Such contexts now join the sandbox's connection and transaction when they use the same
   database. A context that can't join (another type, or another database such as a tenant's)
   still reads its own database, but its writes are refused.
+- **`exit` always leaves**, even in the middle of an unfinished statement. Before, every line
+  after an unfinished one, `exit` included, was added to it. Inside a multi-line string or
+  comment, `exit` is still just text.
+- In a sandbox, a line that fails says it undid its database changes whenever any context wrote
+  on it, not only `db`.
+- Lines that fail show how long they took, like lines that work, so a slow timeout is visible.
+- The banner lists each DbContext once, with all its names (`db, appDbContext`), in one column.
+- `--version` shows a short commit id.
 - `dotnet console -p path/to/app` now builds the app with the SDK the app's own `global.json`
   asks for. Before, it used the one for the folder you ran it from, so a .NET 10 app failed to
   build when run from a folder pinned to the .NET 8 SDK.
+
+### Changed
+
+- **Piped input is echoed.** With input from a pipe or file, each line is printed after its
+  prompt, so the output reads like a session: one line per prompt, ending with a newline. Scripts
+  that read the output should look for lines starting with `=> ` for results.
+- The README now spells out what runs when the console starts: the app's startup up to the host's
+  `Build()` (so `.env` loading and Key Vault configuration run), but not `Startup.Configure`,
+  hosted services or code after `Build()`.
 
 ## 0.2.2
 
