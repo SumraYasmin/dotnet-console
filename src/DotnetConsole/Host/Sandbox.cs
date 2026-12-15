@@ -36,6 +36,8 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
     {
         /// <summary>The connection and transaction that other contexts of this type join.</summary>
         public DbConnection? Connection { get; set; }
+        /// <summary>As configured (opening a connection can strip its password), to match other contexts against.</summary>
+        public string? ConnectionString { get; set; }
         public DbTransaction? DbTransaction { get; set; }
 
         public string ContextName { get; } = contextName;
@@ -87,6 +89,7 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
                         "Nothing was started. Run without --sandbox.");
                 }
 
+                var configured = ConnectionStringOf(database);
                 var (transaction, owned) = BeginSqliteDeferred(database) ?? (Call(database, "BeginTransaction"), null);
                 var entry = new Entry(type.Name, context, database, transaction, owned)
                 {
@@ -98,6 +101,7 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
                 var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions");
                 entry.Connection = extensions is null ? null : Static(extensions, "GetDbConnection", database) as DbConnection;
                 entry.DbTransaction = owned ?? DbTransactionOf(transaction);
+                entry.ConnectionString = configured;
             }
         }
         catch (BootException)
@@ -115,6 +119,45 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
         foreach (var entry in entries) sandbox._joined.AddOrUpdate(entry.Context, entry);
         sandbox._subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(sandbox));
         return sandbox;
+    }
+
+    private static string? ConnectionStringOf(object database)
+    {
+        try
+        {
+            var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions");
+            return extensions is null ? null : Static(extensions, "GetConnectionString", database) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether two connection strings name the same database: equal, or equal key by key once
+    /// parsed (so key case and order don't matter). Unknown counts as different.
+    /// </summary>
+    internal static bool SameDatabase(string? a, string? b)
+    {
+        if (a is null || b is null) return false;
+        if (a == b) return true;
+        try
+        {
+            static string Normal(string value)
+            {
+                var builder = new DbConnectionStringBuilder { ConnectionString = value };
+                return string.Join(";", builder.Keys.Cast<string>()
+                    .Select(k => k.ToLowerInvariant() + "=" + builder[k])
+                    .Order(StringComparer.Ordinal));
+            }
+
+            return Normal(a) == Normal(b);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static DbTransaction? DbTransactionOf(object transaction)
@@ -159,6 +202,11 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
         try
         {
             var database = Property(context, "Database");
+
+            // Same type, other database (a tenant's, a read replica): joining would quietly point it
+            // at the sandbox's database. Leave it on its own, so it reads its own data; writes are refused.
+            if (!SameDatabase(ConnectionStringOf(database), entry.ConnectionString)) return;
+
             var extensions = FindType("Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions")!;
             if (extensions.GetMethods().Any(m => m.Name == "SetDbConnection" && m.GetParameters().Length == 3))
             {
@@ -192,7 +240,7 @@ internal sealed class Sandbox : IObserver<DiagnosticListener>, IObserver<KeyValu
         var name = context?.GetType().Name ?? "A DbContext";
         throw new WriteDeclinedException(
             $"Not written: {name} has its own database connection, outside the sandbox, so this write would be saved for real. " +
-            "Sandbox covers contexts of the types it started with; run this without --sandbox to really save it.",
+            "Sandbox covers contexts of the types it started with, on the same database; run this without --sandbox to really save it.",
             fromSaveChanges: false);
     }
 

@@ -216,8 +216,9 @@ Sandbox: rolled back all database changes.
 - **It only covers the database.** Emails, API calls, files and queue messages your code sends
   really happen.
 - **A context that can't join the transaction can't write.** For example, a DbContext type the
-  app didn't register, or one built on a connection that was already open. It can still read,
-  but its writes are refused with a message, so nothing is saved for real by surprise.
+  app didn't register, one on another database (a tenant's, a read replica), or one built on a
+  connection that was already open. It still reads its own database, but its writes are refused
+  with a message, so nothing is saved for real by surprise.
 - **Code that writes outside EF Core isn't covered**: Dapper or plain ADO.NET on a connection
   of its own.
 - **Code that starts its own transaction fails** with "already in a transaction": EF Core can't

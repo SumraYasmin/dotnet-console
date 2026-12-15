@@ -274,6 +274,33 @@ public class EndToEndTests
     }
 
     [Fact]
+    public void Sandbox_leaves_a_context_on_another_database_alone_and_refuses_its_writes()
+    {
+        // Same context type, a tenant's database: it must read its own data, not the sandbox's.
+        WithDatabase(database =>
+        {
+            var tenant = database + ".tenant.db";
+            var open = $"var t = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseSqlite(\"Data Source={tenant.Replace("\\", "\\\\")}\").Options);";
+            var setup = ConsoleRunner.RunOnDatabase(database, SandboxApp, [open, "t.Database.EnsureCreated(); t.Items.Add(new Item { Name = \"tenant row\" }); t.SaveChanges()", "exit"], "--no-build");
+            Assert.True(setup.ExitCode == 0, setup.ToString());
+
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "db.Items.Add(new Item { Name = \"main row\" }); db.SaveChanges()",
+                open,
+                "string.Join(\",\", t.Items.Select(i => i.Name))",
+                "t.Items.Add(new Item { Name = \"tenant write\" }); t.SaveChanges()",
+                "exit",
+            ], "--no-build", "--sandbox");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Contains("=> \"tenant row\"", result.Output);
+            Assert.DoesNotContain("main row,", result.Output);
+            Assert.Contains("Not written: ShopDb has its own database connection, outside the sandbox", result.Output);
+        });
+    }
+
+    [Fact]
     public void Sandbox_stops_when_a_factory_context_commits_the_shared_transaction()
     {
         WithDatabase(database =>
