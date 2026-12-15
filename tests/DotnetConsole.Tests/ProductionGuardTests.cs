@@ -81,6 +81,77 @@ public class ProductionGuardTests
     public void Save_question_without_counts_when_they_cant_be_read() =>
         Assert.Equal("Production: save to the database through Object?", ProductionGuard.SaveQuestion(new SavePayload(new object())));
 
+    private const string SaveEvent = "Microsoft.EntityFrameworkCore.Update.SaveChangesStarting";
+    private const string CommandEvent = "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuting";
+
+    private static void Raise(ProductionGuard guard, string name, object payload) =>
+        ((IObserver<KeyValuePair<string, object?>>)guard).OnNext(new(name, payload));
+
+    private static readonly SavePayload OneAdded = new(new FakeContext("Added"));
+
+    [Fact]
+    public void Writes_between_lines_are_declined_without_asking()
+    {
+        var asked = 0;
+        using var guard = ProductionGuard.Start(() => { asked++; return "yes"; });
+
+        var declined = Assert.Throws<WriteDeclinedException>(() => Raise(guard, SaveEvent, OneAdded));
+        Assert.Contains("background task", declined.Message);
+        Assert.Equal(0, asked);
+
+        // Reads between lines are fine.
+        Raise(guard, CommandEvent, new CommandPayload(Source.LinqQuery, "SELECT 1"));
+    }
+
+    [Fact]
+    public void A_yes_lasts_for_the_rest_of_its_line_only()
+    {
+        var answers = new Queue<string?>(["yes", "no"]);
+        using var guard = ProductionGuard.Start(() => answers.Dequeue());
+
+        guard.BeforeLine("db.SaveChanges()", CancellationToken.None);
+        Raise(guard, SaveEvent, OneAdded);
+        Raise(guard, CommandEvent, new CommandPayload(Source.ExecuteDelete, "DELETE FROM Users")); // same line: no question
+        guard.AfterLine();
+
+        guard.BeforeLine("db.SaveChanges()", CancellationToken.None);
+        Assert.Throws<WriteDeclinedException>(() => Raise(guard, SaveEvent, OneAdded));
+        guard.AfterLine();
+
+        Assert.Empty(answers);
+    }
+
+    [Theory]
+    [InlineData(null)]   // Ctrl+D
+    [InlineData("")]     // just Enter
+    [InlineData("n")]
+    [InlineData("yes please")]
+    public void Anything_but_yes_declines(string? answer)
+    {
+        using var guard = ProductionGuard.Start(() => answer);
+        guard.BeforeLine("db.SaveChanges()", CancellationToken.None);
+        var declined = Assert.Throws<WriteDeclinedException>(() => Raise(guard, SaveEvent, OneAdded));
+        Assert.True(declined.FromSaveChanges);
+    }
+
+    [Fact]
+    public void Yes_after_ctrl_c_still_declines()
+    {
+        using var cancelled = new CancellationTokenSource();
+        using var guard = ProductionGuard.Start(() => { cancelled.Cancel(); return "yes"; });
+        guard.BeforeLine("db.SaveChanges()", cancelled.Token);
+        var declined = Assert.Throws<WriteDeclinedException>(() => Raise(guard, SaveEvent, OneAdded));
+        Assert.Contains("cancelled", declined.Message);
+    }
+
+    [Fact]
+    public void Ensure_deleted_is_asked_about_before_the_line_runs()
+    {
+        using var guard = ProductionGuard.Start(() => "no");
+        Assert.Throws<WriteDeclinedException>(() => guard.BeforeLine("db.Database.EnsureDeleted()", CancellationToken.None));
+        guard.AfterLine();
+    }
+
     // Shapes of EF Core's CommandEventData and DbContextEventData, as the guard reads them.
     public enum Source { Unknown, LinqQuery, SaveChanges, Migrations, FromSqlQuery, ExecuteSqlRaw, ValueGenerator, ExecuteDelete, ExecuteUpdate }
     public sealed record FakeCommand(string CommandText);

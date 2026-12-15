@@ -88,31 +88,79 @@ internal sealed class ProductionGuard : IObserver<DiagnosticListener>, IObserver
 
     // --- DiagnosticListener.AllListeners ---
 
+    private int _efListeners;
+
+    /// <summary>
+    /// Makes sure EF Core's event source has been found, by touching each DbContext (EF Core
+    /// creates the source with a context's internal services). False if the app has DbContexts
+    /// but the source still isn't there; true for an app without EF Core.
+    /// </summary>
+    public bool AttachTo(AppSession session)
+    {
+        foreach (var type in session.DbContexts)
+        {
+            if (_efListeners > 0) break;
+            try
+            {
+                var context = session.Services.GetService(type);
+                var database = Property(context, "Database");
+                _ = Property(database, "ProviderName");
+            }
+            catch
+            {
+                // A context that can't be built fails on its first use anyway.
+            }
+        }
+
+        return session.DbContexts.Count == 0 || _efListeners > 0;
+    }
+
     void IObserver<DiagnosticListener>.OnNext(DiagnosticListener listener)
     {
         if (listener.Name != EfListener) return;
         lock (_subscriptionGate)
         {
             _subscriptions.Add(listener.Subscribe(this, (name, _, _) => name is SaveChangesStarting or CommandExecuting));
+            Interlocked.Increment(ref _efListeners);
         }
     }
 
     void IObserver<KeyValuePair<string, object?>>.OnNext(KeyValuePair<string, object?> e)
     {
-        // Only the user's own lines: nothing runs between lines, and if the app writes in the
-        // background, asking at the prompt would only get in the way of typing.
-        if (!_lineRunning || e.Value is null) return;
+        if (e.Value is null) return;
 
         var isSave = e.Key == SaveChangesStarting;
         var question = isSave ? SaveQuestion(e.Value) : CommandQuestion(e.Value);
         if (question is null) return;
 
+        // Between lines nobody can be asked: the prompt owns the keyboard. The app's hosted
+        // services aren't started, so a write now comes from a task a line left running.
+        if (!_lineRunning)
+        {
+            DeclineInBackground(question, isSave);
+            return;
+        }
+
         lock (_gate)
         {
-            if (!_lineRunning || _approved) return;
+            if (!_lineRunning)
+            {
+                DeclineInBackground(question, isSave);
+                return;
+            }
+
+            if (_approved) return;
             Ask(question, isSave);
             _approved = true;
         }
+    }
+
+    private static void DeclineInBackground(string question, bool isSave)
+    {
+        Ui.Error(Environment.NewLine + "Not written: a background task tried to write after its line had finished.");
+        Ui.Error("  " + question.Replace(Environment.NewLine, Environment.NewLine + "  "));
+        Ui.Error("In Production, write inside the line (await the task) so you can be asked.");
+        throw new WriteDeclinedException("Not written: a background task tried to write after its line had finished.", isSave);
     }
 
     private void Ask(string question, bool isSave)

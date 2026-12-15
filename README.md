@@ -177,8 +177,13 @@ Not written: you didn't answer yes.
   `db.ChangeTracker.Clear()` drops them.
 - **Every DbContext in the app is covered**, including ones your services or a new DI scope
   create, because the console listens to EF Core's own events.
+- **Background writes are stopped.** A task a line left running that writes after the line has
+  finished is declined with a message, since nobody can be asked at the prompt. `await` it instead.
+- **If the console can't attach to EF Core's events, it doesn't start** in Production, rather than
+  promise questions that never come. `--sandbox` or `--no-confirm` still work.
 - **It covers EF Core only.** Code that writes through Dapper, plain ADO.NET, an HTTP API or a
-  queue isn't asked about.
+  queue isn't asked about. Neither is a database function that writes when called from a
+  `SELECT` through `FromSql`, since the SQL looks like a read.
 - **Ctrl+C at the question, then Enter**, cancels the write.
 - **The prompt turns red** and the banner says PRODUCTION, so you can tell the window apart.
 - `--sandbox` in Production doesn't ask, since everything is rolled back anyway.
