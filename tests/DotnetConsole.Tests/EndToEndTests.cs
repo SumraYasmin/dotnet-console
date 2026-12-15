@@ -272,6 +272,70 @@ public class EndToEndTests
     }
 
     /// <summary>A SandboxApp database with its tables created, deleted afterwards.</summary>
+    [Fact]
+    public void Production_asks_before_each_line_that_writes()
+    {
+        WithDatabase(database =>
+        {
+            // Answers are read from the next input line, like a person typing them.
+            var result = ConsoleRunner.RunOnDatabase(database, SandboxApp,
+            [
+                "db.Items.Add(new Item { Name = \"one\" }); db.SaveChanges()",
+                "no",
+                "db.Items.Count()",
+                "db.SaveChanges()",
+                "yes",
+                "db.SaveChanges()",                                     // nothing left to save: no question
+                "db.Items.Where(i => i.Name == \"one\").ExecuteDelete()",
+                "n",
+                "db.Database.ExecuteSqlRaw(\"UPDATE Items SET Name = 'raw'\")",
+                "",
+                // A second DbContext from a new scope, not one the console made: still asked about.
+                "var other = (ShopDb)Get<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>().CreateScope().ServiceProvider.GetService(typeof(ShopDb))!; other.Items.Add(new Item { Name = \"svc\" }); other.SaveChanges()",
+                "y",
+                "for (var i = 0; i < 3; i++) { db.Items.Add(new Item { Name = \"loop\" }); db.SaveChanges(); }",
+                "yes",                                                  // one yes for the whole line
+                "db.Database.EnsureDeleted()",                          // SQLite deletes the file: no SQL to catch
+                "no",
+                "string.Join(\",\", db.Items.OrderBy(i => i.Id).Select(i => i.Name))",
+                "exit",
+            ], "production");
+
+            Assert.True(result.ExitCode == 0, result.ToString());
+            Assert.Contains("PRODUCTION: this console uses the app's production settings and database.", result.Output);
+            Assert.Contains("Production: save to the database through ShopDb? 1 added, 0 changed, 0 deleted.", result.Output);
+            Assert.Contains("Production: run this SQL?", result.Output);
+            Assert.Contains("UPDATE Items SET Name = 'raw'", result.Output);
+            Assert.Contains("Production: this line calls EnsureDeleted, which deletes the whole database.", result.Output);
+            Assert.Equal(4, Count(result.Output, "Not written: you didn't answer yes."));
+            Assert.Equal(1, Count(result.Output, "The changes are still tracked in memory"));
+            Assert.Equal(7, Count(result.Output, "Type yes to go ahead:"));
+            Assert.Equal(["=> 0", "=> 1", "=> 0", "=> 1", "=> \"one,svc,loop,loop,loop\""], ResultLines(result.Output).Where(l => !l.StartsWith("=> ShopDb")));
+        });
+
+        static int Count(string text, string part) => text.Split(part).Length - 1;
+    }
+
+    [Fact]
+    public void Production_with_no_confirm_or_sandbox_does_not_ask()
+    {
+        WithDatabase(database =>
+        {
+            string[] lines = ["db.Items.Add(new Item { Name = \"x\" }); db.SaveChanges()", "db.Items.Count()", "exit"];
+
+            var noConfirm = ConsoleRunner.RunOnDatabase(database, SandboxApp, lines, "production", "--no-confirm");
+            Assert.True(noConfirm.ExitCode == 0, noConfirm.ToString());
+            Assert.Contains("--no-confirm: writes are NOT confirmed.", noConfirm.Output);
+            Assert.DoesNotContain("Type yes to go ahead:", noConfirm.Output);
+            Assert.Equal(["=> 1", "=> 1"], ResultLines(noConfirm.Output));
+
+            var development = ConsoleRunner.RunOnDatabase(database, SandboxApp, lines, "--no-build");
+            Assert.DoesNotContain("PRODUCTION", development.Output);
+            Assert.DoesNotContain("Type yes to go ahead:", development.Output);
+            Assert.Equal(["=> 1", "=> 2"], ResultLines(development.Output));
+        });
+    }
+
     private static void WithDatabase(Action<string> test)
     {
         var database = Path.Combine(Path.GetTempPath(), $"dotnet-console-sandbox-{Guid.NewGuid():N}.db");

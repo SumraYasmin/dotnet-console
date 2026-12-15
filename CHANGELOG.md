@@ -7,6 +7,10 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
 
 ### Added
 
+- **Production safety.** `dotnet console production` shows a red banner and prompt, and asks
+  before each line that writes to the database through EF Core: `SaveChanges` (with counts of what
+  it adds, changes and deletes), `ExecuteUpdate`, `ExecuteDelete`, `ExecuteSql` and migrations.
+  Anything but `yes` stops the write. `--no-confirm` turns this off; `--sandbox` doesn't need it.
 - Apps on .NET 9 and .NET 10 are tested and supported. The tool's .NET 8 build runs inside them,
   so the prompt takes C# 13 (C# 14 syntax isn't available yet).
 

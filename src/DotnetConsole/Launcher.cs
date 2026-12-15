@@ -11,7 +11,7 @@ namespace DotnetConsole;
 /// </summary>
 internal static class Launcher
 {
-    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration, bool Sandbox, bool NoHistory);
+    private sealed record Options(string? Project, string Environment, bool NoBuild, string Configuration, bool Sandbox, bool NoHistory, bool NoConfirm);
 
     public static int Run(string[] args)
     {
@@ -69,7 +69,7 @@ internal static class Launcher
             var host = HostLocator.Find(runtimeConfig);
             if (host is null) return 1;
 
-            var exitCode = StartHost(host, targetPath, depsFile, runtimeConfig, projectDir, options.Environment, options.Sandbox);
+            var exitCode = StartHost(host, targetPath, depsFile, runtimeConfig, projectDir, options.Environment, options.Sandbox, options.NoConfirm);
 
             if (exitCode == HostEntry.ReloadExitCode)
             {
@@ -88,6 +88,7 @@ internal static class Launcher
         var noBuild = false;
         var sandbox = false;
         var noHistory = false;
+        var noConfirm = false;
         var configuration = "Debug";
 
         for (var i = 0; i < args.Length; i++)
@@ -119,6 +120,9 @@ internal static class Launcher
                 case "--no-history":
                     noHistory = true;
                     break;
+                case "--no-confirm":
+                    noConfirm = true;
+                    break;
                 default:
                     // Rails style: `dotnet console production`
                     if (!arg.StartsWith('-') && environment is null)
@@ -135,7 +139,7 @@ internal static class Launcher
                         ?? System.Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
                         ?? "Development";
 
-        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox, noHistory);
+        return new Options(project, NormalizeEnvironment(environment), noBuild, configuration, sandbox, noHistory, noConfirm);
     }
 
     private static string NormalizeEnvironment(string env) => env.ToLowerInvariant() switch
@@ -162,7 +166,8 @@ internal static class Launcher
 
             Examples:
               dotnet console                  Boot the app in this folder (Development)
-              dotnet console production       Same, with ASPNETCORE_ENVIRONMENT=Production
+              dotnet console production       Same, with ASPNETCORE_ENVIRONMENT=Production;
+                                              asks before each line that writes to the database
               dotnet console -p src/Api       Pick the project explicitly
               dotnet console --sandbox        Roll back every database change on exit
 
@@ -173,6 +178,7 @@ internal static class Launcher
               -s, --sandbox               Run in one database transaction, rolled back on exit
                   --no-build              Use the last build as-is
                   --no-history            Don't save typed lines (or set DOTNET_CONSOLE_NO_HISTORY=1)
+                  --no-confirm            In Production, don't ask before database writes
               -h, --help                  Show this help
                   --version               Show the version
 
@@ -205,7 +211,7 @@ internal static class Launcher
         return null;
     }
 
-    private static int StartHost(string self, string targetPath, string depsFile, string runtimeConfig, string projectDir, string environment, bool sandbox)
+    private static int StartHost(string self, string targetPath, string depsFile, string runtimeConfig, string projectDir, string environment, bool sandbox, bool noConfirm)
     {
         var psi = new ProcessStartInfo(DotnetPath())
         {
@@ -227,6 +233,7 @@ internal static class Launcher
         psi.ArgumentList.Add("--assembly");
         psi.ArgumentList.Add(targetPath);
         if (sandbox) psi.ArgumentList.Add("--sandbox");
+        if (noConfirm) psi.ArgumentList.Add("--no-confirm");
 
         psi.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
         psi.Environment["DOTNET_ENVIRONMENT"] = environment;
