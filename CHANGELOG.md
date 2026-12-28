@@ -26,8 +26,8 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
 - **`exit` always leaves**, even in the middle of an unfinished statement. Before, every line
   after an unfinished one, `exit` included, was added to it. Inside a multi-line string or
   comment, `exit` is still just text.
-- With `TERM=dumb`, the console reads plain lines (no Tab completion or history) instead of
-  hanging before the first prompt.
+- With `TERM=dumb`, the console reads plain lines instead of hanging before the first prompt.
+  There is no Tab completion or history there, and Ctrl+C at the prompt leaves.
 - In a sandbox, a line that fails says it undid its database changes whenever any context wrote
   on it, not only `db`.
 - Lines that fail show how long they took, like lines that work, so a slow timeout is visible.

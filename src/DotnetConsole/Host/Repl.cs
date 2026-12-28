@@ -492,7 +492,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
         // Ctrl+C while something runs cancels it. At the prompt the line editor reads Ctrl+C as a
-        // key and drops the line; with piped input it ends the console.
+        // key and drops the line; with piped or plain input it ends the console.
         if (_running is null) return;
         e.Cancel = true;
         _running.Cancel();
