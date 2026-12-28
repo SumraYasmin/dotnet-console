@@ -3,7 +3,7 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
 while the version is 0.x, a minor version (0.3.0) may change options or output.
 
-## 0.3.0 (in preview)
+## 0.3.0
 
 ### Added
 
