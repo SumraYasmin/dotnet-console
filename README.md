@@ -309,7 +309,7 @@ What is and isn't covered today, so you know what to expect:
   have only been tried by hand on macOS.
 - **Terminals that can't report the cursor position** (some editor shells and bare
   pseudo-terminals) hang before the first prompt. Run `TERM=dumb dotnet console` there: it reads
-  plain lines, without Tab completion or history.
+  plain lines, without Tab completion or history, and Ctrl+C at the prompt leaves the console.
 - **App setups:**
   - `db` is set only when the app registers exactly one DbContext. With several, each one is
     available under its own name.
