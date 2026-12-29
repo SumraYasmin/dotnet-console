@@ -3,6 +3,14 @@
 All notable changes to this project are listed here. Versions follow [Semantic Versioning](https://semver.org/);
 while the version is 0.x, a minor version (0.3.0) may change options or output.
 
+## 0.4.0 (in preview)
+
+### Added
+
+- **"Did you mean" hints.** A mistyped name gets a suggestion under the compiler's error:
+  `db.Projectz` adds `Did you mean Projects?`. It works for variables, types, members,
+  extension methods and object initializers, using the same names Tab completion offers.
+
 ## 0.3.0
 
 ### Added
