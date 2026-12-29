@@ -12,6 +12,14 @@ public class ReplInputTests
     public void Recognises_exit_lines(string line, bool exit) => Assert.Equal(exit, Repl.IsExitCommand(line));
 
     [Theory]
+    [InlineData("dumb", true)]
+    [InlineData("xterm-256color", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)] // Windows sets no TERM, and its console can do everything needed.
+    public void Uses_plain_input_only_on_a_dumb_terminal(string? term, bool dumb) =>
+        Assert.Equal(dumb, Repl.IsDumbTerminal(term));
+
+    [Theory]
     [InlineData("var s = @\"line one\n", true)]
     [InlineData("var s = $@\"line {1}\n", true)]
     [InlineData("var s = \"\"\"\nline one\n", true)]

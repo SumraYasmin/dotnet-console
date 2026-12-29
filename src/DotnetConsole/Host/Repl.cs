@@ -72,7 +72,8 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         PrintBanner(variables);
         Console.CancelKeyPress += OnCancelKeyPress;
 
-        if (!Console.IsInputRedirected && !Console.IsOutputRedirected)
+        if (!Console.IsInputRedirected && !Console.IsOutputRedirected
+            && !IsDumbTerminal(Environment.GetEnvironmentVariable("TERM")))
         {
             // Up/Down still work within the session when saving is turned off.
             var history = History.IsDisabled(Environment.GetEnvironmentVariable(History.DisableVariable))
@@ -252,6 +253,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         if (result.Status == LineStatus.Line) _editor.History.Add(result.Text);
         return result;
     }
+
+    /// <summary>
+    /// <c>TERM=dumb</c> says the terminal can't move its cursor or report where it is. The line
+    /// editor needs both: .NET waits forever for the position, before the first prompt is drawn.
+    /// </summary>
+    internal static bool IsDumbTerminal(string? term) => term == "dumb";
 
     internal static bool IsExitCommand(string line) => line.Trim() is "exit" or "quit" or "exit;" or "quit;";
 
@@ -485,7 +492,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
     private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
         // Ctrl+C while something runs cancels it. At the prompt the line editor reads Ctrl+C as a
-        // key and drops the line; with piped input it ends the console.
+        // key and drops the line; with piped or plain input it ends the console.
         if (_running is null) return;
         e.Cancel = true;
         _running.Cancel();
