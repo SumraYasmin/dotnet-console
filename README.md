@@ -145,6 +145,9 @@ How results look:
 - Lists inside an object show their items when they're short plain values (`Tags = ["a", "b"]`),
   otherwise a count (`Posts = [3 items]`). A query inside an object is never run (`[...]`).
 - Text with line breaks, like the SQL from `ToQueryString()`, prints as its lines in a `"""` block.
+- A line that writes through EF Core but doesn't print the count adds a note:
+  `Wrote 1 row to the database.` If the line failed after saving, the note says the rows are
+  saved; rows in a transaction your code opened count once it commits.
 - A type with its own `ToString()` (or a record with its own `PrintMembers`) prints that instead.
 
 All your project's namespaces, plus `System.Linq` and `Microsoft.EntityFrameworkCore`, are

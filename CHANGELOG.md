@@ -10,6 +10,10 @@ while the version is 0.x, a minor version (0.3.0) may change options or output.
 - **"Did you mean" hints.** A mistyped name gets a suggestion under the compiler's error:
   `db.Projectz` adds `Did you mean Projects?`. It works for variables, types, members,
   extension methods and object initializers, using the same names Tab completion offers.
+- **Lines that save say so.** A line that writes through EF Core without printing the count, such
+  as `using (var c = ...) { ...; c.SaveChanges(); }`, adds `Wrote 1 row to the database.` It also
+  covers `ExecuteUpdate`, `ExecuteDelete` and `ExecuteSql`. A line that fails after saving says
+  that those rows are saved, and rows in a transaction you opened are marked as not committed yet.
 
 ## 0.3.0
 
