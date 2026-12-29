@@ -79,9 +79,11 @@ internal static class HostEntry
                 return 1;
             }
 
+            using var tally = WriteTally.Start(sandbox: sandbox is not null);
+
             try
             {
-                var repl = new Repl(session, appName, environment, sandbox, guard);
+                var repl = new Repl(session, appName, environment, sandbox, guard, tally);
                 return await repl.RunAsync();
             }
             finally

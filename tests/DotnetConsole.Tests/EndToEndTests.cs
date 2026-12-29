@@ -45,6 +45,26 @@ public class EndToEndTests
     }
 
     [Fact]
+    public void Lines_that_write_say_so_and_typos_get_a_hint()
+    {
+        var result = ConsoleRunner.Run(Net8App,
+        [
+            "db.Database.EnsureCreated();",
+            "{ using var t = db.Database.BeginTransaction(); db.Users.Where(u => u.Id == 1).ExecuteUpdate(s => s.SetProperty(u => u.Name, u => u.Name)); t.Commit(); }",
+            "{ using var t = db.Database.BeginTransaction(); db.Users.Where(u => u.Id <= 2).ExecuteUpdate(s => s.SetProperty(u => u.Name, u => u.Name)); }",
+            "db.Users.Where(u => u.Id == 1).ExecuteUpdate(s => s.SetProperty(u => u.Name, u => u.Name)); throw new Exception(\"boom\");",
+            "db.Usrs.Count()",
+            "exit",
+        ]);
+
+        Assert.True(result.ExitCode == 0, result.ToString());
+        Assert.Contains("Wrote 1 row to the database.", result.Output);
+        Assert.DoesNotContain("Wrote 2 rows", result.Output); // rolled back
+        Assert.Contains("Wrote 1 row before the line failed. That is saved.", result.Output);
+        Assert.Contains("Did you mean Users?", result.Output);
+    }
+
+    [Fact]
     public void Net9_app()
     {
         // .NET 9 has no host build of its own: the tool's net8 build runs inside the .NET 9 runtime.

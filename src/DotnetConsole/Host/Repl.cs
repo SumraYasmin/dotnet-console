@@ -11,7 +11,7 @@ using Microsoft.CodeAnalysis.Scripting;
 namespace DotnetConsole.Host;
 
 /// <summary>The read-eval-print loop: compiles each submission with Roslyn and keeps variables between them.</summary>
-internal sealed class Repl(AppSession session, string appName, string environment, Sandbox? sandbox = null, ProductionGuard? guard = null)
+internal sealed class Repl(AppSession session, string appName, string environment, Sandbox? sandbox = null, ProductionGuard? guard = null, WriteTally? tally = null)
 {
     private static readonly CSharpParseOptions ScriptParseOptions =
         CSharpParseOptions.Default.WithKind(SourceCodeKind.Script).WithLanguageVersion(LanguageVersion.Latest);
@@ -124,6 +124,7 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         var didNotRun = false; // a compile error: no time worth showing
         Exception? error = null;
         sandbox?.BeforeLine();
+        tally?.BeforeLine();
 
         try
         {
@@ -162,7 +163,9 @@ internal sealed class Repl(AppSession session, string appName, string environmen
                 Ui.Write([("=> ", ConsoleColor.DarkGray), (text + Environment.NewLine, null)]);
             }
 
-            Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
+            var elapsed = stopwatch.Elapsed;
+            if (tally?.Note(failed: false, showResult ? value : null) is { } note) Ui.Info(note);
+            Ui.Info($"({elapsed.TotalMilliseconds:0.0}ms)");
             failed = false;
         }
         catch (CompilationErrorException ex)
@@ -188,7 +191,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         finally
         {
             // A line that failed after running long (a SQL timeout, say) shows how long it took too.
-            if (failed && !didNotRun) Ui.Info($"({stopwatch.Elapsed.TotalMilliseconds:0.0}ms)");
+            if (failed && !didNotRun)
+            {
+                var elapsed = stopwatch.Elapsed;
+                if (tally?.Note(failed: true, shown: null) is { } note) Ui.Line(note, ConsoleColor.Yellow);
+                Ui.Info($"({elapsed.TotalMilliseconds:0.0}ms)");
+            }
 
             guard?.AfterLine();
             _running.Dispose();
