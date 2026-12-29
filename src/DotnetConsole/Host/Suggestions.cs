@@ -32,7 +32,8 @@ internal static class Suggestions
             foreach (var error in unknown)
             {
                 var node = tree.GetRoot().FindNode(error.Location.SourceSpan, getInnermostNodeForTie: true);
-                var name = node.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().LastOrDefault();
+                // The name itself: in `Frist<User>` that is Frist, not the User inside it.
+                var name = node as SimpleNameSyntax ?? node.DescendantNodes().OfType<SimpleNameSyntax>().LastOrDefault();
                 if (name is null) continue;
 
                 var names = Candidates(model, tree, name, typesOnly: error.Id is "CS0246" or "CS0234").Select(s => s.Name);
