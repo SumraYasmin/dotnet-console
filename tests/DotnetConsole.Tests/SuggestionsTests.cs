@@ -41,6 +41,7 @@ public class SuggestionsTests
     [Theory]
     [InlineData("db.Projectz", "Did you mean Projects?")]                              // member
     [InlineData("db.Projects.Frist()", "Did you mean First?")]                         // extension method
+    [InlineData("db.Projects.Frist<Project>()", "Did you mean First?")]                // with its type written out
     [InlineData("db.Projects.Where(p => p.Nmae == \"x\")", "Did you mean Name?")]      // inside a lambda
     [InlineData("totl + 1", "Did you mean total?")]                                    // earlier variable
     [InlineData("Console.WritLine(1)", "Did you mean WriteLine?")]                     // static member
