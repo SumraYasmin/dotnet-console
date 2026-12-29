@@ -19,6 +19,39 @@ public class WriteTallyTests
     public void Says_what_the_line_wrote(int written, int uncommitted, bool failed, bool sandbox, object? shown, string? note) =>
         Assert.Equal(note, WriteTally.Describe(written, uncommitted, failed, sandbox, shown));
 
+    [Theory]
+    [InlineData("UPDATE Users SET Name = 'x'", true)]
+    [InlineData("SET NOCOUNT OFF\nDELETE FROM Users", true)]
+    [InlineData("WITH old AS (SELECT 1) DELETE FROM Users", true)]
+    [InlineData("EXEC dbo.Archive", true)]
+    [InlineData("CREATE TABLE T (Id int REFERENCES U ON DELETE CASCADE)", false)]
+    [InlineData("DROP TABLE T", false)]
+    [InlineData(null, false)]
+    public void Only_statements_that_change_rows_are_counted(string? sql, bool counted) =>
+        Assert.Equal(counted, WriteTally.LooksLikeRowChange(sql));
+
+    [Fact]
+    public void Each_line_reports_its_own_uncommitted_rows_and_the_commit_reports_them_all()
+    {
+        using var ef = new DiagnosticListener("Microsoft.EntityFrameworkCore");
+        using var tally = WriteTally.Start(sandbox: false);
+        using (var scope = new TransactionScope())
+        {
+            foreach (var _ in new[] { 1, 2 })
+            {
+                tally.BeforeLine();
+                ef.Write("Microsoft.EntityFrameworkCore.Update.SaveChangesCompleted", new Saved(1));
+                Assert.Equal("Wrote 1 row in a transaction that isn't committed yet.", tally.Note(failed: false, shown: null));
+            }
+
+            tally.BeforeLine();
+            Assert.Null(tally.Note(failed: false, shown: null));
+            scope.Complete();
+        }
+
+        Assert.Equal("Wrote 2 rows to the database.", tally.Note(failed: false, shown: null));
+    }
+
     // The shape of EF Core's SaveChangesCompletedEventData, as far as the tally reads it.
     private sealed record Saved(int EntitiesSavedCount);
 

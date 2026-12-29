@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Transactions;
 
 namespace DotnetConsole.Host;
@@ -23,12 +24,16 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
     // SaveChanges reports its own total; migrations keep their own bookkeeping rows.
     private static readonly HashSet<string> NotCounted = ["SaveChanges", "Migrations"];
 
+    // For other statements the count means nothing: after CREATE TABLE, SQLite repeats the last one.
+    private static readonly Regex ChangesRows = new(
+        @"(^|;)\s*(WITH|INSERT|UPDATE|DELETE|MERGE|UPSERT|REPLACE|EXEC|EXECUTE|CALL|COPY)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+
     private readonly bool _sandbox;
     private readonly object _gate = new();
     private readonly List<IDisposable> _subscriptions = [];
-    private readonly Dictionary<object, int> _uncommitted = []; // by EF Core's transaction id
+    private readonly Dictionary<object, (int Total, int ThisLine)> _uncommitted = []; // by EF Core's transaction id
     private int _written;
-    private bool _uncommittedDuringLine;
 
     private WriteTally(bool sandbox) => _sandbox = sandbox;
 
@@ -46,7 +51,7 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
         lock (_gate)
         {
             _written = 0;
-            _uncommittedDuringLine = false;
+            foreach (var id in _uncommitted.Keys.ToList()) _uncommitted[id] = (_uncommitted[id].Total, 0);
         }
     }
 
@@ -54,7 +59,7 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
     /// <param name="shown">The value the line printed: <c>=> 1</c> after SaveChanges already says it.</param>
     public string? Note(bool failed, object? shown)
     {
-        lock (_gate) return Describe(_written, _uncommittedDuringLine ? _uncommitted.Values.Sum() : 0, failed, _sandbox, shown);
+        lock (_gate) return Describe(_written, _uncommitted.Values.Sum(u => u.ThisLine), failed, _sandbox, shown);
     }
 
     internal static string? Describe(int written, int uncommitted, bool failed, bool sandbox, object? shown)
@@ -96,7 +101,8 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
 
             // ExecuteUpdate, ExecuteDelete and ExecuteSql report the rows they touched.
             case CommandExecuted when Property(e.Value, "ExecuteMethod")?.ToString() == "ExecuteNonQuery"
-                                      && !NotCounted.Contains(Property(e.Value, "CommandSource")?.ToString() ?? ""):
+                                      && !NotCounted.Contains(Property(e.Value, "CommandSource")?.ToString() ?? "")
+                                      && LooksLikeRowChange(Property(Property(e.Value, "Command"), "CommandText") as string):
                 Add(e.Value, Property(e.Value, "Result") as int? ?? 0);
                 break;
 
@@ -107,6 +113,8 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
                 break;
         }
     }
+
+    internal static bool LooksLikeRowChange(string? sql) => sql is not null && ChangesRows.IsMatch(sql);
 
     private void Add(object payload, int rows)
     {
@@ -124,8 +132,8 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
             }
 
             first = !_uncommitted.ContainsKey(id);
-            _uncommitted[id] = _uncommitted.GetValueOrDefault(id) + rows;
-            _uncommittedDuringLine = true;
+            var (total, thisLine) = _uncommitted.GetValueOrDefault(id);
+            _uncommitted[id] = (total + rows, thisLine + rows);
         }
 
         if (first && scope is not null)
@@ -139,7 +147,7 @@ internal sealed class WriteTally : IObserver<DiagnosticListener>, IObserver<KeyV
     {
         lock (_gate)
         {
-            if (_uncommitted.Remove(id, out var rows) && committed) _written += rows;
+            if (_uncommitted.Remove(id, out var rows) && committed) _written += rows.Total;
         }
     }
 
