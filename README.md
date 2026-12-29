@@ -71,7 +71,7 @@ and keeps its own libraries isolated from it.
 
 ### Previews
 
-New features are published as previews first (`0.3.0-preview.1`, ...) and become a stable release
+New features are published as previews first (such as `0.3.0-preview.1`) and become a stable release
 after they have run in real apps for a while. NuGet only installs a preview when you ask for one:
 
 ```bash
@@ -300,8 +300,7 @@ PATH="$PWD/.tools:$PATH" dotnet console -p samples/SampleApp
 
 What is and isn't covered today, so you know what to expect:
 
-- **.NET 9 and .NET 10 apps are tested from 0.3.0** (a [preview](#previews) for now). CI covers apps
-  on .NET 7, 8, 9 and 10.
+- **.NET 9 and .NET 10 apps are tested from 0.3.0.** CI covers apps on .NET 7, 8, 9 and 10.
 - **C# 13 at the prompt.** The prompt compiles with the tool's own compiler, so C# 14 syntax isn't
   available yet, even in a .NET 10 app. Your app's own code can use any version.
 - **Databases:** CI runs against SQLite only. SQL Server and PostgreSQL go through the same EF Core
@@ -329,7 +328,7 @@ Found something that isn't listed? Please
 ## Roadmap
 
 - Tables for lists of entities
-- More app setups: `AddDbContextFactory`, DbContexts in other projects, `Startup.cs` apps
+- More app setups, starting with DbContexts in other projects
 - A startup script per project (like `.irbrc`)
 - Syntax highlighting at the prompt
 
