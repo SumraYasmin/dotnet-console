@@ -48,7 +48,7 @@ internal static class Completer
         return names.Count == 0 ? null : new CompletionList(wordStart, names);
     }
 
-    private static IReadOnlyList<ISymbol> SymbolsAt(SemanticModel model, SyntaxTree tree, int position)
+    internal static IReadOnlyList<ISymbol> SymbolsAt(SemanticModel model, SyntaxTree tree, int position)
     {
         var before = position > 0 ? tree.GetRoot().FindToken(position - 1) : default;
         if (!before.IsKind(SyntaxKind.DotToken)) return model.LookupSymbols(position);

@@ -168,9 +168,12 @@ internal sealed class Repl(AppSession session, string appName, string environmen
         catch (CompilationErrorException ex)
         {
             didNotRun = true;
-            foreach (var diagnostic in ex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
+            var errors = ex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+            var hints = Suggestions.For(_state!.Script, _options, code, errors);
+            foreach (var diagnostic in errors)
             {
                 Ui.Error(FormatDiagnostic(diagnostic));
+                if (hints.TryGetValue(diagnostic.Location.SourceSpan.Start, out var hint)) Ui.Info("  " + hint);
             }
         }
         catch (OperationCanceledException ex) when (Declined(ex) is null)

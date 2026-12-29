@@ -127,6 +127,7 @@ At the prompt:
 | `query.ToQueryString()` | The SQL a LINQ query would run |
 | an expression with no `;` | Its value, printed |
 | `db.Users.CountAsync()` | Tasks are awaited for you |
+| a mistyped name, like `db.Usrs` | The compiler's error, then `Did you mean Users?` when a close name exists |
 | `Tab` | Complete names: `db.Pro<Tab>`, `x => x.Na<Tab>`, `Get<IEm<Tab>` |
 | `Up` / `Down` | Earlier lines, saved per project; type a start first to search (`db.<Up>`) |
 | `Ctrl+A` / `Ctrl+E`, `Ctrl+Left` / `Ctrl+Right` | Start / end of line, word by word |
